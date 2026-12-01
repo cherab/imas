@@ -20,23 +20,24 @@
 from dataclasses import astuple, fields
 
 import numpy as np
+from numpy.typing import NDArray
 
 from cherab.core.atomic import AtomicData
-from imas.ids_primitive import IDSNumericArray
 from imas.ids_structure import IDSStructure
 
 from ..common import solve_coronal_equilibrium
+from ..common.read import array
 from ..common.species import (
     ProfileData,
     SpeciesComposition,
     SpeciesData,
     SpeciesType,
-    VelocityData,
     get_elements,
     get_ion,
     get_ion_state,
     get_neutral,
     get_neutral_state,
+    read_profile_data,
 )
 
 __all__ = [
@@ -45,18 +46,13 @@ __all__ = [
 ]
 
 
-def _get_profile(ids_struct: IDSStructure, name: str, name2: str | None = None):
-    data = getattr(ids_struct, name, None)
-    if isinstance(data, IDSNumericArray):
-        if len(data):
-            return np.asarray(data)
-        else:
-            return None
-    elif isinstance(data, IDSStructure):
-        # Try to search lower-level structure
-        return _get_profile(data, name2) if name2 is not None else None
-    else:
-        return None
+def _get_profile(
+    ids_struct: IDSStructure, name: str, name2: str | None = None
+) -> NDArray[np.float64] | None:
+    field = getattr(ids_struct, name, None)
+    if isinstance(field, IDSStructure):
+        return array(field, name2, required=False) if name2 is not None else None
+    return array(ids_struct, name, required=False)
 
 
 def load_core_profiles(
@@ -81,27 +77,7 @@ def load_core_profiles(
     `.ProfileData`
         Instance of the `ProfileData` dataclass containing the core profiles for the species.
     """
-    profiles = ProfileData(species)
-    velocities = VelocityData()
-
-    for field in fields(profiles):
-        match field.name:
-            case "velocity":
-                for field_vel in fields(velocities):
-                    data = _get_profile(species_struct, field.name, name2=field_vel.name)
-                    if data is None and backup_species_struct is not None:
-                        data = _get_profile(backup_species_struct, field.name, name2=field_vel.name)
-                    setattr(velocities, field_vel.name, data)
-                profiles.velocity = velocities
-            case "species":
-                # species data is not stored in the profile structure, skip loading it here
-                continue
-            case _:
-                setattr(profiles, field.name, _get_profile(species_struct, field.name))
-                if getattr(profiles, field.name) is None and backup_species_struct is not None:
-                    setattr(profiles, field.name, _get_profile(backup_species_struct, field.name))
-
-    return profiles
+    return read_profile_data(species, species_struct, backup_species_struct, _get_profile)
 
 
 def load_core_species(

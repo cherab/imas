@@ -22,6 +22,8 @@ from numpy.typing import NDArray
 
 from imas.ids_structure import IDSStructure
 
+from ..common.read import array
+
 __all__ = ["load_wall_2d"]
 
 
@@ -41,8 +43,8 @@ def load_wall_2d(description_2d: IDSStructure) -> dict[str, NDArray[np.float64]]
     wall_outline = {}
 
     for unit in description_2d.limiter.unit:
-        r = unit.outline.r
-        z = unit.outline.z
-        wall_outline[unit.name.value] = np.array([r, z]).T
+        r = array(unit.outline, "r")
+        z = array(unit.outline, "z")
+        wall_outline[unit.name.value] = np.stack((r, z), axis=1)
 
     return wall_outline

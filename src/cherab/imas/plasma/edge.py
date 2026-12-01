@@ -39,6 +39,7 @@ from .._dbentry import _open_dbentry_for_reading
 from ..ggd.base_mesh import GGDGrid
 from ..ids.common import get_ids_time_slice
 from ..ids.common.ggd import load_grid
+from ..ids.common.read import number
 from ..ids.common.species import (
     ProfileData,
     VelocityData,
@@ -302,19 +303,16 @@ def _get_profile_indices(
         return None, 0
 
     faces = grid_ggd.space[0].objects_per_dimension[2].object
-    valid_faces = {
-        index
-        for index, face in enumerate(faces)
-        if face.has_value and face.nodes.has_value and len(face.nodes) >= 3
-    }
+    valid_faces = {index for index, face in enumerate(faces, start=1) if len(face.nodes) >= 3}
     for subset in grid_ggd.grid_subset:
-        if subset.identifier.index.value != grid_subset_index:
+        if number(subset.identifier, "index", required=False) != grid_subset_index:
             continue
         source_size = len(subset.element)
         indices = [
             position
             for position, element in enumerate(subset.element)
-            if len(element.object) == 1 and element.object[0].index.value - 1 in valid_faces
+            if len(element.object) == 1
+            and number(element.object[0], "index", required=False) in valid_faces
         ]
         return np.asarray(indices, dtype=np.intp), source_size
 

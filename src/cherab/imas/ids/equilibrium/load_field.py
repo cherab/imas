@@ -22,10 +22,10 @@ from warnings import warn
 
 import numpy as np
 
-from imas.ids_defs import EMPTY_INT
 from imas.ids_struct_array import IDSStructArray
 
-RECTANGULAR_GRID = 1
+from ..common.read import array
+from ._grid import rectangular_grid
 
 __all__ = ["load_magnetic_field_data"]
 
@@ -71,28 +71,15 @@ def load_magnetic_field_data(profiles_2d: IDSStructArray) -> MagneticField2DData
     RuntimeError
         If the toroidal component of the magnetic field is not found in the IDS structure.
     """
-    rectangular_grid = False
-    for prof2d in profiles_2d:
-        if prof2d.grid_type.index == RECTANGULAR_GRID or prof2d.grid_type.index == EMPTY_INT:
-            rectangular_grid = True
-            break
-
-    if not rectangular_grid:
-        raise RuntimeError(
-            "Unable to read magnetic field: "
-            + "rectangular grid for 2D profiles is not found and other grid types are not supported."
-        )
-
-    r = np.asarray_chkfinite(prof2d.grid.dim1)
-    z = np.asarray_chkfinite(prof2d.grid.dim2)
+    prof2d, r, z = rectangular_grid(profiles_2d)
     shape = (r.size, z.size)
 
-    b_field_r = np.asarray_chkfinite(prof2d.b_field_r)
-    b_field_z = np.asarray_chkfinite(prof2d.b_field_z)
+    b_field_r = array(prof2d, "b_field_r", ndim=2)
+    b_field_z = array(prof2d, "b_field_z", ndim=2)
 
     # TODO: Remove fallback to `b_field_tor` after confirming that all relevant IDS structures have `b_field_phi`
     if hasattr(prof2d, "b_field_phi"):
-        b_field_phi = np.asarray_chkfinite(prof2d.b_field_phi)
+        b_field_phi = array(prof2d, "b_field_phi", ndim=2)
     elif hasattr(prof2d, "b_field_tor"):
         warn(
             "The 'b_field_tor' field is deprecated since DD v3.42.0; "
@@ -100,7 +87,7 @@ def load_magnetic_field_data(profiles_2d: IDSStructArray) -> MagneticField2DData
             DeprecationWarning,
             stacklevel=2,
         )
-        b_field_phi = np.asarray_chkfinite(prof2d.b_field_tor)
+        b_field_phi = array(prof2d, "b_field_tor", ndim=2)
     else:
         raise RuntimeError(
             "Unable to read magnetic field: "

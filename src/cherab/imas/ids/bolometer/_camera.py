@@ -22,13 +22,15 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-import numpy as np
+from numpy import float64
 from numpy.typing import NDArray
-from raysect.core.math import Point3D, Vector3D, from_cylindrical
+from raysect.core.math import Point3D, Vector3D
 
 from imas.ids_structure import IDSStructure
 from imas.ids_toplevel import IDSToplevel
 
+from ..common._geometry import cartesian_position, cartesian_vector, plane_coordinates
+from ..common.read import number
 from .utility import CameraType, GeometryType
 
 
@@ -81,7 +83,7 @@ class Geometry:
 
     None if the geometry is not circular.
     """
-    coords: NDArray[np.float64] | None = None
+    coords: NDArray[float64] | None = None
     """Coordinate array defining the outline in the `basis_x` and `basis_y` plane.
 
     This array is used to represent a complex geometric outline.
@@ -185,7 +187,7 @@ def load_cameras(ids: IDSToplevel) -> list[BoloCamera]:
     RuntimeError
         If no cameras are found in the IDS.
     """
-    if not str(ids.metadata.name) == "bolometer":
+    if not ids.metadata.name == "bolometer":
         raise ValueError(f"Invalid bolometer IDS ({ids.metadata.name}).")
 
     cameras = getattr(ids, "camera", [])
@@ -197,22 +199,20 @@ def load_cameras(ids: IDSToplevel) -> list[BoloCamera]:
     for camera in cameras:
         name = str(camera.name)
         description = str(camera.description)
-        camera_type = CameraType.from_value(camera.type.index.value)
+        camera_type = CameraType.from_value(int(number(camera.type, "index", required=False) or 0))
 
         channels: list[BoloChannel] = []
         for channel in camera.channel:
             # Sub-collimator
-            n_subcollimators = int(channel.subcollimators_n.value)
-            thickness_subcollimator = float(channel.subcollimators_separation.value)
+            n_subcollimators = int(number(channel, "subcollimators_n", required=False) or 1)
+            thickness = number(channel, "subcollimators_separation", required=False) or 0.0
 
             channels.append(
                 BoloChannel(
                     foil=load_geometry(channel.detector),
                     slits=[load_geometry(aperture) for aperture in channel.aperture],
-                    num_subcollimator=n_subcollimators if n_subcollimators > 1 else 1,
-                    thickness_subcollimator=thickness_subcollimator
-                    if thickness_subcollimator > 0
-                    else 0.0,
+                    num_subcollimator=max(n_subcollimators, 1),
+                    thickness_subcollimator=max(thickness, 0.0),
                 )
             )
 
@@ -254,69 +254,28 @@ def load_geometry(sensor: IDSStructure) -> Geometry:
 
         Some keys may not be present depending on the geometry type.
 
-    Raises
-    ------
-    ValueError
-        If the geometry type is invalid.
     """
     geometry = Geometry()
 
-    geometry.centre = from_cylindrical(
-        sensor.centre.r, sensor.centre.z, np.rad2deg(sensor.centre.phi)
+    geometry.centre = cartesian_position(sensor.centre)
+    geometry.type = GeometryType.from_value(
+        int(number(sensor, "geometry_type", required=False) or 0)
     )
-
-    geometry_type = GeometryType.from_value(int(sensor.geometry_type.value))
-    geometry.type = geometry_type
-
-    match geometry_type:
-        case GeometryType.RECTANGLE:
-            # Unit vectors
-            geometry.basis_x = Vector3D(
-                sensor.x2_unit_vector.x, sensor.x2_unit_vector.y, sensor.x2_unit_vector.z
-            )
-            geometry.basis_y = Vector3D(
-                sensor.x1_unit_vector.x, sensor.x1_unit_vector.y, sensor.x1_unit_vector.z
-            )
-            geometry.basis_z = Vector3D(
-                sensor.x3_unit_vector.x, sensor.x3_unit_vector.y, sensor.x3_unit_vector.z
-            )
-
-            # Dimensions
-            geometry.dx = float(sensor.x2_width.value)
-            geometry.dy = float(sensor.x1_width.value)
-
-        case GeometryType.CIRCULAR:
-            # Radius
-            radius = getattr(sensor, "radius", None)
-            if radius is None or radius <= 0:
-                raise ValueError(f"Invalid radius ({radius}).")
-
-            geometry.radius = float(radius.value)
-
-            # Unit vectors
-            geometry.basis_z = Vector3D(
-                sensor.x3_unit_vector.x, sensor.x3_unit_vector.y, sensor.x3_unit_vector.z
-            )
-            geometry.basis_x = geometry.basis_z.orthogonal().normalise()
-            geometry.basis_y = geometry.basis_z.cross(geometry.basis_x).normalise()
-
-        case GeometryType.OUTLINE:
-            # Outline coordinates for basis_x and basis_y
-            geometry.coords = np.vstack((sensor.outline.x2, sensor.outline.x1))
-
-            # Unit vectors
-            geometry.basis_x = Vector3D(
-                sensor.x2_unit_vector.x, sensor.x2_unit_vector.y, sensor.x2_unit_vector.z
-            )
-            geometry.basis_y = Vector3D(
-                sensor.x1_unit_vector.x, sensor.x1_unit_vector.y, sensor.x1_unit_vector.z
-            )
-            geometry.basis_z = Vector3D(
-                sensor.x3_unit_vector.x, sensor.x3_unit_vector.y, sensor.x3_unit_vector.z
-            )
+    geometry.basis_z = cartesian_vector(sensor.x3_unit_vector)
+    if geometry.type == GeometryType.CIRCULAR:
+        geometry.radius = number(sensor, "radius", positive=True)
+        geometry.basis_x = geometry.basis_z.orthogonal().normalise()
+        geometry.basis_y = geometry.basis_z.cross(geometry.basis_x).normalise()
+    else:
+        geometry.basis_x = cartesian_vector(sensor.x2_unit_vector)
+        geometry.basis_y = cartesian_vector(sensor.x1_unit_vector)
+        if geometry.type == GeometryType.RECTANGLE:
+            geometry.dx = number(sensor, "x2_width")
+            geometry.dy = number(sensor, "x1_width")
+        else:
+            geometry.coords = plane_coordinates(sensor.outline)[:, ::-1].T.copy()
 
     # Surface area
-    surface = getattr(sensor, "surface", None)
-    geometry.surface = float(surface.value) if surface is not None else 0.0
+    geometry.surface = number(sensor, "surface", required=False) or 0.0
 
     return geometry

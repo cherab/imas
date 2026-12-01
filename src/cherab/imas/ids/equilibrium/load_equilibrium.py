@@ -25,10 +25,11 @@ import numpy as np
 from numpy.typing import NDArray
 from raysect.core.math import Point2D
 
-from imas.ids_defs import EMPTY_FLOAT, EMPTY_INT
+from imas.ids_structure import IDSStructure
 from imas.ids_toplevel import IDSToplevel
 
-RECTANGULAR_GRID = 1
+from ..common.read import array, number
+from ._grid import rectangular_grid
 
 __all__ = ["load_equilibrium_data"]
 
@@ -100,21 +101,9 @@ def load_equilibrium_data(
 
     profiles_2d = equilibrium_ids.time_slice[0].profiles_2d
 
-    rectangular_grid = False
-    for prof2d in profiles_2d:
-        if prof2d.grid_type.index == RECTANGULAR_GRID or prof2d.grid_type.index == EMPTY_INT:
-            rectangular_grid = True
-            break
+    prof2d, r, z = rectangular_grid(profiles_2d)
 
-    if not rectangular_grid:
-        raise RuntimeError(
-            "Unable to read equilibrium: rectangular grid for psi profile is not found and other grid types are not supported."
-        )
-
-    r = np.asarray_chkfinite(prof2d.grid.dim1)
-    z = np.asarray_chkfinite(prof2d.grid.dim2)
-
-    psi_grid = np.asarray_chkfinite(prof2d.psi)
+    psi_grid = array(prof2d, "psi", ndim=2)
     if psi_grid.shape != (r.size, z.size):
         raise RuntimeError(
             "Unable to read equilibrium: the shape of 'profiles_2d[i].psi' does not match the grid shape."
@@ -122,67 +111,31 @@ def load_equilibrium_data(
 
     profiles_1d = equilibrium_ids.time_slice[0].profiles_1d
 
-    psi1d = np.asarray_chkfinite(profiles_1d.psi)
-    if not psi1d.size:
-        raise RuntimeError("Unable to read equilibrium: 'profiles_1d.psi' is empty.")
-
-    if not len(profiles_1d.f):
-        raise RuntimeError("Unable to read equilibrium: 'profiles_1d.f' is empty.")
-
-    if not len(profiles_1d.q):
-        raise RuntimeError("Unable to read equilibrium: 'profiles_1d.q' is empty.")
-
+    psi1d = array(profiles_1d, "psi")
     global_quantities = equilibrium_ids.time_slice[0].global_quantities
-
-    psi_axis = global_quantities.psi_axis
-    if psi_axis == EMPTY_FLOAT:
-        raise RuntimeError("Unable to read equilibrium: 'global_quantities.psi_axis' is not set.")
-    else:
-        psi_axis = float(psi_axis)
-
-    psi_lcfs = global_quantities.psi_boundary
-    if psi_lcfs == EMPTY_FLOAT:
-        raise RuntimeError(
-            "Unable to read equilibrium: 'global_quantities.psi_boundary' is not set."
-        )
-    else:
-        psi_lcfs = float(psi_lcfs)
+    psi_axis = number(global_quantities, "psi_axis")
+    psi_lcfs = number(global_quantities, "psi_boundary")
 
     psi_norm = (psi1d - psi_axis) / (psi_lcfs - psi_axis)
     psi_norm, index = np.unique(psi_norm, return_index=True)
-    f: NDArray[np.float64] = profiles_1d.f[index]
-    q: NDArray[np.float64] = profiles_1d.q[index]
+    f: NDArray[np.float64] = array(profiles_1d, "f")[index]
+    q: NDArray[np.float64] = array(profiles_1d, "q")[index]
 
     # additional 1D profiles
-    phi: NDArray[np.float64] | None = profiles_1d.phi[index] if len(profiles_1d.phi) else None
-    rho_tor_norm: NDArray[np.float64] | None = (
-        profiles_1d.rho_tor_norm[index] if len(profiles_1d.rho_tor_norm) else None
-    )
-    r_axis = global_quantities.magnetic_axis.r
-    z_axis = global_quantities.magnetic_axis.z
-    if r_axis == EMPTY_FLOAT or z_axis == EMPTY_FLOAT:
-        raise RuntimeError("Unable to read equilibrium: magnetic axis is not set.")
-
-    magnetic_axis = Point2D(r_axis.value, z_axis.value)
+    phi = array(profiles_1d, "phi", required=False)
+    rho_tor_norm = array(profiles_1d, "rho_tor_norm", required=False)
+    if phi is not None:
+        phi = phi[index]
+    if rho_tor_norm is not None:
+        rho_tor_norm = rho_tor_norm[index]
+    axis = global_quantities.magnetic_axis
+    magnetic_axis = Point2D(number(axis, "r"), number(axis, "z"))
 
     boundary = equilibrium_ids.time_slice[0].boundary
 
-    x_points = []
-    if hasattr(boundary, "x_point"):  # DD4 no longer has x_point
-        for x_point in boundary.x_point:
-            if x_point.r != EMPTY_FLOAT and x_point.z != EMPTY_FLOAT:
-                x_points.append(Point2D(x_point.r.value, x_point.z.value))
-
-    strike_points = []
-    if hasattr(boundary, "strike_point"):  # DD4 no longer has strike_point
-        for strike_point in boundary.strike_point:
-            if strike_point.r != EMPTY_FLOAT and strike_point.z != EMPTY_FLOAT:
-                strike_points.append(Point2D(strike_point.r.value, strike_point.z.value))
-
-    r_lcfs = boundary.outline.r
-    z_lcfs = boundary.outline.z
-
-    lcfs_polygon = np.array([r_lcfs, z_lcfs])
+    x_points = _boundary_points(boundary, "x_point")
+    strike_points = _boundary_points(boundary, "strike_point")
+    lcfs_polygon = np.stack((array(boundary.outline, "r"), array(boundary.outline, "z")))
 
     # exclude the recurring points from the polygon
     if lcfs_polygon.shape[1]:
@@ -194,19 +147,10 @@ def load_equilibrium_data(
             "Unable to read equilibrium: boundary.outline contains less than 3 unique points."
         )
 
-    b_vacuum_radius = equilibrium_ids.vacuum_toroidal_field.r0
-    if b_vacuum_radius == EMPTY_FLOAT:
-        raise RuntimeError("Unable to read equilibrium: vacuum_toroidal_field.r0 is not set.")
-    else:
-        b_vacuum_radius = float(b_vacuum_radius)
-
-    b_vacuum_magnitude = equilibrium_ids.vacuum_toroidal_field.b0[0]
-    if b_vacuum_magnitude == EMPTY_FLOAT:
-        raise RuntimeError("Unable to read equilibrium: vacuum_toroidal_field.b0 is not set.")
-    else:
-        b_vacuum_magnitude = float(b_vacuum_magnitude)
-
-    time = float(equilibrium_ids.time[0])
+    vacuum_field = equilibrium_ids.vacuum_toroidal_field
+    b_vacuum_radius = number(vacuum_field, "r0")
+    b_vacuum_magnitude = float(array(vacuum_field, "b0")[0])
+    time = float(array(equilibrium_ids, "time")[0])
 
     return Equilibrium2DData(
         r=r,
@@ -227,3 +171,13 @@ def load_equilibrium_data(
         lcfs_polygon=lcfs_polygon,
         time=time,
     )
+
+
+def _boundary_points(boundary: IDSStructure, name: str) -> list[Point2D]:
+    points = []
+    for point in getattr(boundary, name, ()):
+        r = number(point, "r", required=False)
+        z = number(point, "z", required=False)
+        if r is not None and z is not None:
+            points.append(Point2D(r, z))
+    return points

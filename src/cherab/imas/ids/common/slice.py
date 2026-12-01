@@ -26,6 +26,8 @@ from imas.db_entry import DBEntry
 from imas.ids_defs import CLOSEST_INTERP, MEMORY_BACKEND
 from imas.ids_toplevel import IDSToplevel
 
+from .read import array
+
 __all__ = ["get_ids_time_slice"]
 
 
@@ -184,12 +186,13 @@ def get_ids_time_slice(
                 stacklevel=2,
             )
 
-    if not len(ids.time):
+    times = array(ids, "time", required=False)
+    if times is None:
         raise RuntimeError(f"The '{ids_name}' IDS is empty.")
 
-    nearest_time = min(ids.time, key=lambda t: abs(float(t) - time))
+    nearest_time = min(times, key=lambda t: abs(t - time))
 
-    if abs(float(nearest_time) - time) > time_threshold:
+    if abs(nearest_time - time) > time_threshold:
         raise RuntimeError(
             f"The time difference between the actual time ({nearest_time} s) "
             + f"of the nearest '{ids_name}' time slice and the given time ({time} s) "
@@ -198,7 +201,7 @@ def get_ids_time_slice(
 
     if not is_time_sliced:
         warnings.warn(
-            f"Returning '{ids_name}' IDS with {len(ids.time)} time slices because a single-time "
+            f"Returning '{ids_name}' IDS with {len(times)} time slices because a single-time "
             + "fallback could not be constructed.",
             RuntimeWarning,
             stacklevel=2,

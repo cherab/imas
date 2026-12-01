@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 
 from imas.ids_structure import IDSStructure
 
-from ._ids_numeric import get_ids_numeric_field
+from .read import array
 
 __all__ = ["GridData", "load_core_grid", "get_psi_norm"]
 
@@ -44,11 +44,9 @@ def load_core_grid(grid_struct: IDSStructure) -> GridData:
     `.GridData`
         Instance of the `.GridData` dataclass containing the grid properties for the core profiles.
     """
-    grid = GridData()
-    for field in fields(grid):
-        setattr(grid, field.name, get_ids_numeric_field(grid_struct, field.name))
-
-    return grid
+    return GridData(
+        **{f.name: array(grid_struct, f.name, required=False) for f in fields(GridData)}
+    )
 
 
 def get_psi_norm(

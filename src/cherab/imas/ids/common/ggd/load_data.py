@@ -4,12 +4,12 @@ from __future__ import annotations
 
 from typing import Literal
 
-import numpy as np
+from numpy import float64
 from numpy.typing import NDArray
 
-from imas.ids_defs import EMPTY_INT
-from imas.ids_primitive import IDSNumericArray
 from imas.ids_structure import IDSStructArray, IDSStructure
+
+from ..read import array, number
 
 __all__ = ["get_ggd_subset_data"]
 
@@ -19,7 +19,7 @@ def get_ggd_subset_data(
     name: str,
     grid_subset_index: int,
     field: Literal["values", "coefficients"] = "values",
-) -> NDArray[np.float64] | None:
+) -> NDArray[float64] | None:
     """Return ``ids_struct.<name>.<field>`` on the requested GGD subset.
 
     The list of grid subset indices (GGD subset identifiers) can be seen at
@@ -58,16 +58,25 @@ def get_ggd_subset_data(
     if field not in {"values", "coefficients"}:
         raise ValueError(f"Invalid field '{field}', must be 'values' or 'coefficients'")
 
-    struct_arr = getattr(ids_struct, name, None)
-    if not isinstance(struct_arr, IDSStructArray) or not len(struct_arr):
-        return None
+    subset = find_subset(ids_struct, name, grid_subset_index)
+    return (
+        array(subset, field, required=False, ndim=2 if field == "coefficients" else 1)
+        if subset is not None
+        else None
+    )
 
-    for sub_struct in struct_arr:
-        index = getattr(sub_struct, "grid_subset_index", EMPTY_INT)
-        if index == grid_subset_index:
-            data = getattr(sub_struct, field, None)
-            if isinstance(data, IDSNumericArray) and len(data):
-                return np.asarray(data, dtype=np.float64)
-            return None
 
+def find_subset(node: IDSStructure, name: str, index: int) -> IDSStructure | None:
+    """Locate a field's first entry for a GGD subset.
+
+    Returns
+    -------
+    IDSStructure or None
+        Matching entry if available.
+    """
+    entries = getattr(node, name, None)
+    if isinstance(entries, IDSStructArray):
+        for entry in entries:
+            if number(entry, "grid_subset_index", required=False) == index:
+                return entry
     return None

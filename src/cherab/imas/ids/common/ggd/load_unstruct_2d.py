@@ -23,9 +23,11 @@ from typing import Final, Literal, cast, overload
 import numpy as np
 from numpy.typing import NDArray
 
+from imas.ids_defs import EMPTY_INT
 from imas.ids_structure import IDSStructArray, IDSStructure
 
 from ....ggd.unstruct_2d_mesh import UnstructGrid2D
+from ..read import array, number
 
 __all__ = ["load_unstruct_grid_2d"]
 
@@ -104,10 +106,10 @@ def load_unstruct_grid_2d(
     grid_name = str(grid_ggd.identifier.name)
 
     # Reading vertices
-    num_vert = len(space.objects_per_dimension[DIMENSION.VERTEX].object)
-    vertices = np.empty((num_vert, 2), dtype=np.float64)
-    for i in range(num_vert):
-        vertices[i] = space.objects_per_dimension[DIMENSION.VERTEX].object[i].geometry[:2]
+    vertex_objects = space.objects_per_dimension[DIMENSION.VERTEX].object
+    vertices = np.empty((len(vertex_objects), 2), dtype=np.float64)
+    for i, vertex in enumerate(vertex_objects):
+        vertices[i] = array(vertex, "geometry")[:2]
 
     # Reading polygonal cells
     faces = cast(IDSStructArray, space.objects_per_dimension[DIMENSION.FACE].object)
@@ -122,23 +124,21 @@ def load_unstruct_grid_2d(
     for i_face in range(num_faces):
         face = faces[i_face]
 
-        if not face.has_value or not face.nodes.has_value:
+        nodes = array(face, "nodes", required=False)
+        if nodes is None or nodes.size < 3:
             valid_face[i_face] = False
             continue
         # Convert every face from Fortran to C indexing. Triangular faces are already ordered.
         # Only polygons need their winding reconstructed below.
-        cell = np.asarray_chkfinite(face.nodes, dtype=np.int32) - 1
-        if cell.size < 3:
-            valid_face[i_face] = False
-            continue
+        cell = nodes - 1
 
         if cell.size > 3:
             # trying to get the nodes in winding order by parsing the edges
             edge_dict: dict[int, list[int]] = {}
             for boundary in face.boundary:
-                n1, n2 = (
-                    space.objects_per_dimension[DIMENSION.EDGE].object[boundary.index - 1].nodes - 1
-                )  # Fortran to C indexing
+                edge_index = int(number(boundary, "index", positive=True)) - 1
+                edge = space.objects_per_dimension[DIMENSION.EDGE].object[edge_index]
+                n1, n2 = array(edge, "nodes") - 1
                 if n1 not in cell or n2 not in cell:  # fail, error in the data
                     edge_dict = {}
                     break
@@ -184,8 +184,8 @@ def load_unstruct_grid_2d(
     subsets: dict[str, tuple[NDArray[np.int32], NDArray[np.bool_]]] = {}
     subset_id: dict[str, int] = {}
     for subset in grid_ggd.grid_subset:
-        subset_index: int = subset.identifier.index.value
-        dimension_is_2d: bool = subset.dimension == DIMENSION.FACE + 1  # C to Fortran indexing
+        subset_index = number(subset.identifier, "index", required=False)
+        dimension_is_2d = number(subset, "dimension", required=False) == DIMENSION.FACE + 1
         known_subset_id: bool = subset_index in _KNOWN_2D_SUBSET_IDS
         if (dimension_is_2d or known_subset_id) and len(subset.element):
             name = str(subset.identifier.name)
@@ -199,16 +199,18 @@ def load_unstruct_grid_2d(
                         + "because it includes cells not present in the original grid."
                     )
                     break
-                face_index = element.object[0].index.value - 1  # Fortran to C indexing
-                if face_index < 0 or face_index >= num_faces:
+                index = (
+                    number(element.object[0], "index", required=False) if element.object else None
+                )
+                if index is None or not 1 <= index <= num_faces:
                     valid_subset[i_elm] = False
                     indices[i_elm] = -1
                     continue
-                indices[i_elm] = face_to_cell[face_index]
+                indices[i_elm] = face_to_cell[int(index) - 1]
                 if indices[i_elm] < 0:
                     valid_subset[i_elm] = False
             else:
                 subsets[name] = (indices[valid_subset], valid_subset)
-                subset_id[name] = subset_index
+                subset_id[name] = EMPTY_INT if subset_index is None else int(subset_index)
 
     return grid, subsets, subset_id
