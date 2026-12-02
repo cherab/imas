@@ -100,7 +100,7 @@
         <strong>This page was created from a pull request build</strong>
         <span class="version-banner__details">
           See the
-          <a href="https://github.com/cherab/imas/actions/runs/46843630736?pr=53" target="_blank" rel="noopener noreferrer">build's detail page</a>
+          <a href="https://github.com/cherab/imas/actions/runs/46852086137?pr=53" target="_blank" rel="noopener noreferrer">build's detail page</a>
           or pull request
           <a href="https://github.com/cherab/imas/pull/53" target="_blank" rel="noopener noreferrer">#53</a>
           for more information.
@@ -725,13 +725,12 @@ lint/format</label><label class="tabbed-label" for="__tabbed_1_4">
 ipython</label></div>
 <div class="tabbed-content docutils">
 <div class="tabbed-block docutils">
-<p>To run the tests, you can do so with:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><code>pixi<span class="w"> </span>run<span class="w"> </span><span class="nb">test</span>
+<p>Run the tests with the latest Python version configured in <code class="docutils literal notranslate"><span class="pre">pixi.toml</span></code> using the <code class="docutils literal notranslate"><span class="pre">test</span></code> environment, which is also available as <code class="docutils literal notranslate"><span class="pre">test-pylatest</span></code>.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><code>pixi<span class="w"> </span>run<span class="w"> </span>-e<span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="nb">test</span>
 </code></pre></div>
 </div>
-<p>Then, you can choose the environment you want to test against, e.g., <code class="docutils literal notranslate"><span class="pre">test</span></code> for Python 3.13 (<code class="docutils literal notranslate"><span class="pre">test-py313</span></code> is an alias for this).</p>
-<p>Also, it is possible to choose specific test environments first:</p>
-<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><code>pixi<span class="w"> </span>run<span class="w"> </span>-e<span class="w"> </span><span class="nb">test</span><span class="w"> </span><span class="nb">test</span>
+<p>Use the <code class="docutils literal notranslate"><span class="pre">test-pyoldest</span></code> environment to test with the oldest configured Python version.</p>
+<div class="highlight-bash notranslate"><div class="highlight"><pre><span></span><code>pixi<span class="w"> </span>run<span class="w"> </span>-e<span class="w"> </span>test-pyoldest<span class="w"> </span><span class="nb">test</span>
 </code></pre></div>
 </div>
 </div>
@@ -881,7 +880,6 @@ If you want to run a specific linter or formatter, you can do so like:</p>
         <script src="_static/sphinx_immaterial_theme.ce3f826234c1e494c.min.js?v=6917d573"></script>
         <script data-sd-tabs-storage-prefix="sphinx-design-tab-id-" src="_static/design-tabs.js?v=fcb327ea"></script>
         <script crossorigin="anonymous" integrity="sha256-Ae2Vz/4ePdIu6ZyI/5ZGsYnb+m0JlOmKPjt6XZ9JJkA=" src="https://cdnjs.cloudflare.com/ajax/libs/require.js/2.3.4/require.min.js"></script>
-        <script src="https://cdn.jsdelivr.net/npm/@jupyter-widgets/html-manager@^1.0.1/dist/embed-amd.js"></script>
         <script src="_static/version-banner.js?v=8b6f1794"></script>
     
   </body>

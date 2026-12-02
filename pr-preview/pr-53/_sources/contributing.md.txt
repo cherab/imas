@@ -47,18 +47,16 @@ Here are some common tasks you might find useful:
 
 ::::{md-tab-set}
 :::{md-tab-item} test
-To run the tests, you can do so with:
-
-```bash
-pixi run test
-```
-
-Then, you can choose the environment you want to test against, e.g., `test` for Python 3.13 (`test-py313` is an alias for this).
-
-Also, it is possible to choose specific test environments first:
+Run the tests with the latest Python version configured in `pixi.toml` using the `test` environment, which is also available as `test-pylatest`.
 
 ```bash
 pixi run -e test test
+```
+
+Use the `test-pyoldest` environment to test with the oldest configured Python version.
+
+```bash
+pixi run -e test-pyoldest test
 ```
 
 :::
