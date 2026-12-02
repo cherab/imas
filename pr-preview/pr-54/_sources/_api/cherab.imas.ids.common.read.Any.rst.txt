@@ -1,0 +1,19 @@
+cherab.imas.ids.common.read.Any
+===============================
+
+.. currentmodule:: cherab.imas.ids.common.read
+
+.. autoclass:: Any
+   :show-inheritance:
+   :members:
+   :special-members: __call__, __getitem__
+   :inherited-members:
+
+
+   .. rubric:: Methods
+
+   .. autosummary::
+      :template: method.rst
+
+
+

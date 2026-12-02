@@ -1,0 +1,28 @@
+cherab.imas.ids.common.read.TypeVar
+===================================
+
+.. currentmodule:: cherab.imas.ids.common.read
+
+.. autoclass:: TypeVar
+   :show-inheritance:
+   :members:
+   :special-members: __call__, __getitem__
+   :inherited-members:
+
+
+   .. rubric:: Methods
+
+   .. autosummary::
+      :template: method.rst
+
+      ~TypeVar.has_default
+
+
+   .. rubric:: Attributes
+
+   .. autosummary::
+      :template: attribute.rst
+
+      ~TypeVar.evaluate_bound
+      ~TypeVar.evaluate_constraints
+      ~TypeVar.evaluate_default
