@@ -25,8 +25,8 @@ from numpy.typing import NDArray
 
 from imas.ids_structure import IDSStructArray, IDSStructure
 
-from ..common import get_ids_numeric_field
 from ..common.ggd.load_data import get_ggd_subset_data
+from ..common.read import array
 
 __all__ = [
     "EmissivityData",
@@ -69,15 +69,15 @@ def _sum_profile_species_emissivity(
         Summed emissivity across all species entries with available data.
     """
     species_arr = getattr(profile_1d, species_name, None)
-    if not isinstance(species_arr, IDSStructArray) or not len(species_arr):
+    if not isinstance(species_arr, IDSStructArray):
         return None
 
     total = None
     for species in species_arr:
-        values = get_ids_numeric_field(species, "emissivity")
+        values = array(species, "emissivity", required=False)
         if values is None:
             continue
-        total = values.copy() if total is None else total + values
+        total = values if total is None else total + values
 
     return total
 
@@ -99,7 +99,7 @@ def _sum_ggd_species_emissivity(
         Summed emissivity across all species entries on the requested subset.
     """
     species_arr = getattr(ggd_struct, species_name, None)
-    if not isinstance(species_arr, IDSStructArray) or not len(species_arr):
+    if not isinstance(species_arr, IDSStructArray):
         return None
 
     total = None
@@ -107,7 +107,7 @@ def _sum_ggd_species_emissivity(
         values = get_ggd_subset_data(species, "emissivity", grid_subset_index, field=field)
         if values is None:
             continue
-        total = values.copy() if total is None else total + values
+        total = values if total is None else total + values
 
     return total
 
@@ -144,20 +144,14 @@ def load_core_emissivity(process: IDSStructure) -> EmissivityData:
     profile_1d = profiles[0]
     electrons = getattr(profile_1d, "electrons", None)
 
+    ion = array(profile_1d, "emissivity_ion_total", required=False)
+    neutral = array(profile_1d, "emissivity_neutral_total", required=False)
     return EmissivityData(
-        electron=(
-            get_ids_numeric_field(electrons, "emissivity")
-            if isinstance(electrons, IDSStructure)
-            else None
-        ),
-        ion=(
-            get_ids_numeric_field(profile_1d, "emissivity_ion_total")
-            or _sum_profile_species_emissivity(profile_1d, "ion")
-        ),
-        neutral=(
-            get_ids_numeric_field(profile_1d, "emissivity_neutral_total")
-            or _sum_profile_species_emissivity(profile_1d, "neutral")
-        ),
+        electron=array(electrons, "emissivity", required=False) if electrons is not None else None,
+        ion=ion if ion is not None else _sum_profile_species_emissivity(profile_1d, "ion"),
+        neutral=neutral
+        if neutral is not None
+        else _sum_profile_species_emissivity(profile_1d, "neutral"),
     )
 
 

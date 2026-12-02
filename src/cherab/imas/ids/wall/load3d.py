@@ -25,6 +25,8 @@ from raysect.core.math.polygon import triangulate2d
 
 from imas.ids_structure import IDSStructure
 
+from ..common.read import array, number
+
 __all__ = ["load_wall_3d", "Component"]
 
 VERTEX_DIMENSION = 0
@@ -88,10 +90,10 @@ def load_wall_3d(
 
     # get the coordinates of the vertices
     space = grid.space[0]  # wall grid has only a single space (unstructured grid)
-    num_vert = len(space.objects_per_dimension[VERTEX_DIMENSION].object)
-    vertices = np.zeros((num_vert, 3))
-    for i in range(num_vert):
-        vertices[i] = space.objects_per_dimension[VERTEX_DIMENSION].object[i].geometry
+    vertex_objects = space.objects_per_dimension[VERTEX_DIMENSION].object
+    vertices = np.zeros((len(vertex_objects), 3))
+    for i, vertex in enumerate(vertex_objects):
+        vertices[i] = array(vertex, "geometry")
 
     poly_in_subsets = set()  # the polygons in grid subsets
     components: dict[str, Component] = {}
@@ -101,13 +103,12 @@ def load_wall_3d(
     # iterate over the grid subsets to get individual wall components and their materials
     for subset in grid.grid_subset:
         subset_name = subset.identifier.name
-        subset_index = int(subset.identifier.index)
-
-        if subset.dimension - 1 != POLYGON_DIMENSION:
+        if number(subset, "dimension", required=False) != POLYGON_DIMENSION + 1:
             continue
         if subsets and (subset_name not in subsets):
             continue
 
+        subset_index = number(subset.identifier, "index", required=False)
         if subset_index in materials:
             # materials are specified for this subset
             for material_name, element_indices in materials[subset_index]:
@@ -146,7 +147,7 @@ def _get_materials(material_struct) -> dict[int, list[tuple[str, np.ndarray]]]:
             for name in unique_names:
                 (elements,) = np.where(names == name)
                 material_list.append((name, elements))
-            materials[int(subset.grid_subset_index)] = material_list
+            materials[int(number(subset, "grid_subset_index"))] = material_list
 
     return materials
 
@@ -157,7 +158,8 @@ def _get_mesh_from_subset(grid, subset, element_indices, vertices, poly_in_subse
 
     if len(subset.element):  # complex subset
         indices = [
-            subset.element[iel].object[0].index - 1 for iel in element_indices
+            int(number(subset.element[iel].object[0], "index", positive=True)) - 1
+            for iel in element_indices
         ]  # indexing: 1 -> 0
     else:  # trivial subset, includes all polygons, element index equals to polygon index
         if len(element_indices) == 1 and element_indices[0] == 0:  # trivial case, use all polygons
@@ -166,9 +168,7 @@ def _get_mesh_from_subset(grid, subset, element_indices, vertices, poly_in_subse
             indices = element_indices
 
     for i in indices:
-        polygon = (
-            space.objects_per_dimension[POLYGON_DIMENSION].object[i].nodes - 1
-        )  # indexing: 1 -> 0
+        polygon = array(space.objects_per_dimension[POLYGON_DIMENSION].object[i], "nodes") - 1
         if len(polygon) == 3:
             triangles.append(polygon)
         elif len(polygon) > 3:
@@ -196,9 +196,7 @@ def _get_mesh_from_remaining_polygons(grid, vertices, poly_in_subsets):
 
     triangles = []
     for i in poly_remain:
-        polygon = (
-            space.objects_per_dimension[POLYGON_DIMENSION].object[i].nodes - 1
-        )  # indexing: 1 -> 0
+        polygon = array(space.objects_per_dimension[POLYGON_DIMENSION].object[i], "nodes") - 1
         if len(polygon) == 3:
             triangles.append(polygon)
         elif len(polygon) > 3:

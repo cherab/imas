@@ -19,8 +19,7 @@
 
 from __future__ import annotations
 
-from . import ggd, grid_radial, species
-from ._ids_numeric import get_ids_numeric_field
+from . import ggd, grid_radial, read, species
 from ._model import solve_coronal_equilibrium
 from .path import (
     IDSPathReference,
@@ -36,7 +35,7 @@ __all__ = [
     "species",
     "solve_coronal_equilibrium",
     "get_ids_time_slice",
-    "get_ids_numeric_field",
+    "read",
     "IDSPathReference",
     "parse_ids_path_fragment",
     "resolve_ids_path_reference",

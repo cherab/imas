@@ -19,9 +19,11 @@
 
 import numpy as np
 from numpy.typing import NDArray
-from raysect.core.math import Point3D, from_cylindrical
+from raysect.core.math import Point3D
 
 from imas.ids_toplevel import IDSToplevel
+
+from ..common._geometry import cartesian_position
 
 
 def get_los(ids: IDSToplevel) -> dict[str, list[tuple[Point3D, Point3D]]]:
@@ -42,16 +44,8 @@ def get_los(ids: IDSToplevel) -> dict[str, list[tuple[Point3D, Point3D]]]:
         name = str(camera.name)
         los = []
         for ch in camera.channel:
-            origin = from_cylindrical(
-                ch.line_of_sight.first_point.r,
-                ch.line_of_sight.first_point.z,
-                np.rad2deg(ch.line_of_sight.first_point.phi),
-            )
-            terminal = from_cylindrical(
-                ch.line_of_sight.second_point.r,
-                ch.line_of_sight.second_point.z,
-                np.rad2deg(ch.line_of_sight.second_point.phi),
-            )
+            origin = cartesian_position(ch.line_of_sight.first_point)
+            terminal = cartesian_position(ch.line_of_sight.second_point)
             los.append((origin, terminal))
 
         los_dict[name] = los
