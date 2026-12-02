@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- Centralize numeric IDS reads in `cherab.imas.ids.common.read`.
+  Readers validate required values and report invalid fields with their IDS paths.
+  Array reads retain the stored NumPy dtype and reuse the loaded buffer.
+- **Breaking:** Raise `ValueError` when a required numeric equilibrium field is missing.
+
+### Fixed
+
+- Use stored total ion and neutral emissivity profiles when available, including all-zero profiles.
+
+### Removed
+
+- **Breaking:** Replace `get_ids_numeric_field(node, name)` with `read.array(node, name, required=False)`.
+
 ## [0.8.1] - 2026-12-2
 
 ### Added
