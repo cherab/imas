@@ -28,7 +28,7 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-  "cherab==1.6.*",
+  "cherab>=1.6.1rc1,<1.7",
   "imas-python[netcdf]",
   "pooch",
   "rich",
