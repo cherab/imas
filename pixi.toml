@@ -29,6 +29,9 @@ backend = { name = "pixi-build-python", version = "*" }
 [package.build.config]
 noarch = false
 
+[package.build-dependencies]
+c-compiler = "*"
+
 [package.host-dependencies]
 python = "*"
 hatch-cython = ">=0.6.0"
