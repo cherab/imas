@@ -1,0 +1,6 @@
+cherab.imas.ids.common.read.path
+================================
+
+.. currentmodule:: cherab.imas.ids.common.read
+
+.. autofunction:: path

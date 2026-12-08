@@ -1,0 +1,6 @@
+cherab.imas.ids.common.read.number
+==================================
+
+.. currentmodule:: cherab.imas.ids.common.read
+
+.. autofunction:: number
