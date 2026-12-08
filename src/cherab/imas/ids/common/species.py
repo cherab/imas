@@ -35,6 +35,7 @@ from cherab.core.atomic.elements import Element, Isotope, lookup_isotope
 from imas.ids_struct_array import IDSStructArray
 from imas.ids_structure import IDSStructure
 
+from ..._diagnostics import LoadReport
 from .ggd.load_data import get_ggd_subset_data
 from .read import array, number
 
@@ -460,6 +461,8 @@ def get_ion_state(
     state_index: int,
     elements: tuple[Element, ...],
     grid_subset_index: int | None = None,
+    *,
+    _report: LoadReport | None = None,
 ) -> SpeciesData:
     """Get a unique identifier for an ion state.
 
@@ -481,6 +484,7 @@ def get_ion_state(
     """
     lower = number(state, "z_min", required=False)
     upper = number(state, "z_max", required=False)
+    source = None
     if lower is None or upper is None:
         average = (
             array(state, "z_average_1d", required=False)
@@ -495,7 +499,6 @@ def get_ion_state(
             lower = np.floor(average.min()) if lower is None else lower
             upper = np.ceil(average.max()) if upper is None else upper
             source = "average charge"
-        print(f"Warning: missing charge bounds for state {state_index}. Using {source}.")
     z_min, z_max = int(lower), int(upper)
 
     # Initialize the state species dataclass
@@ -523,6 +526,15 @@ def get_ion_state(
             species_data.species_type = SpeciesType.ION
         else:
             species_data.species_type = SpeciesType.ION_BUNDLE
+
+    if source is not None:
+        if _report is None:
+            print(f"Warning: missing charge bounds for state {state_index}. Using {source}.")
+        else:
+            _report.warn_species(
+                f"Used {source} for missing charge bounds in {{}} ion state{{plural}}",
+                species_data,
+            )
 
     return species_data
 

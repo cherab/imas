@@ -17,6 +17,7 @@
 # under the Licence.
 """Module for common utilities to load profiles."""
 
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Literal
 
@@ -26,7 +27,10 @@ from raysect.core.math.function.vector3d import Constant3D as ConstantVector3D
 from raysect.core.math.function.vector3d import Function2D as VectorFunction2D
 from raysect.core.math.function.vector3d import Function3D as VectorFunction3D
 
-from ..ids.common.species import SpeciesComposition
+from cherab.core.atomic.elements import Element, Isotope
+
+from .._diagnostics import LoadReport
+from ..ids.common.species import ProfileData, SpeciesComposition
 
 __all__ = [
     "ProfileInterpolator",
@@ -85,6 +89,35 @@ class ProfileInterpolator:
     """Interpolating function for the velocity profile."""
 
 
+def iter_species_profiles(
+    composition: SpeciesComposition, report: LoadReport
+) -> Iterator[tuple[Element | Isotope, int, ProfileData]]:
+    """Find ion and neutral profiles suitable for a Cherab distribution.
+
+    Yields
+    ------
+    tuple[Element | Isotope, int, ProfileData]
+        Element or isotope, charge state, and profile.
+    """
+    for profile in composition.ion + composition.neutral:
+        species = profile.species
+        if species is None:
+            report.warn_species("Skipped {} species with missing element or charge", species)
+            continue
+        if species.element is None:
+            report.warn_species("Skipped {} species with missing element", species)
+            continue
+        if profile.density_thermal is not None:
+            profile.density = profile.density_thermal
+        if profile.density is None:
+            report.warn_species("Skipped {} species with missing density", species)
+            continue
+        if profile.temperature is None:
+            report.warn_species("Skipped {} species with missing temperature", species)
+            continue
+        yield species.element, species.z_min, profile
+
+
 # TODO: Add molecular species to Cherab Plasma when molecular models are available:
 # - represent neutral and charged molecules in Plasma.composition;
 # - construct distributions using molecular masses;
@@ -92,6 +125,7 @@ class ProfileInterpolator:
 def warn_unsupported_species(
     composition: SpeciesComposition,
     species_type: Literal["ion_bundle", "molecule", "molecular_bundle"],
+    report: LoadReport | None = None,
 ) -> None:
     """Warn if species of a given type are present in the composition dictionary.
 
@@ -101,15 +135,15 @@ def warn_unsupported_species(
         Instance of the `.SpeciesComposition` dataclass
     species_type
         Type of species to check for (e.g., 'ion_bundle', 'molecule', 'molecular_bundle').
+    report
+        Report to collect warnings in. If None, print warnings immediately.
     """
-    profiles = getattr(composition, species_type, None)
-    if profiles is not None and len(profiles) > 0:
-        names = [str(profile_data.species) for profile_data in profiles]
-
-        print(
-            f"Warning! Species of type '{species_type}' are currently not supported.\n"
-            + f"The following species will be skipped: {'; '.join(names)}"
-        )
+    warnings = report if report is not None else LoadReport("Species")
+    species_name = species_type.replace("_", " ")
+    for profile in getattr(composition, species_type, None) or ():
+        warnings.warn_species(f"Skipped {{}} unsupported {species_name}{{plural}}", profile.species)
+    if report is None:
+        warnings.print_warnings()
 
 
 def get_subset_name_index(subset_id_dict: dict, grid_subset_id: int | str) -> tuple[str, int]:

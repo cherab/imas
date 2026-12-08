@@ -36,6 +36,7 @@ from cherab.tools.equilibrium.efit import FluxSurfaceNormal, PoloidalFieldVector
 from imas.ids_structure import IDSStructure
 
 from .._dbentry import _open_dbentry_for_reading
+from .._diagnostics import LoadReport
 from ..ggd.base_mesh import GGDGrid
 from ..ids.common import get_ids_time_slice
 from ..ids.common.ggd import load_grid
@@ -53,6 +54,7 @@ from .utility import (
     ProfileInterpolator,
     get_entry_reference,
     get_subset_name_index,
+    iter_species_profiles,
     warn_unsupported_species,
 )
 
@@ -70,6 +72,7 @@ def load_edge_plasma(
     split_ion_bundles: bool = True,
     atomic_data: AtomicData | None = None,
     parent: _NodeBase | None = None,
+    _report: LoadReport | None = None,
     **kwargs,
 ) -> Plasma:
     """Load edge profiles and create a `~cherab.core.plasma.node.Plasma` object.
@@ -131,6 +134,7 @@ def load_edge_plasma(
     RuntimeError
         If the ``grid_ggd`` or ``ggd`` AOS of the edge_profiles IDS is empty.
     """
+    report = _report if _report is not None else LoadReport("Edge")
     # -----------------------------------------
     # === Load edge profiles data from IMAS ===
     # -----------------------------------------
@@ -162,8 +166,8 @@ def load_edge_plasma(
             # To reduce memory usage, create the sub-grid only if needed.
             grid = grid.subset(subset_indices, name=grid_subset_name, valid_data_mask=subset_mask)
     except ValueError:
-        print(
-            f"Warning! Grid subset with identifier '{grid_subset_id}' not found in {subset_id}.",
+        report.warn(
+            f"Grid subset {grid_subset_id!r} not found. Using profile subset index 5.",
         )
         grid_subset_index = 5  # Default to 'Cells' subset index 5
 
@@ -174,7 +178,7 @@ def load_edge_plasma(
             try:
                 equilibrium = load_equilibrium(*args, time=time, occurrence=occurrence, **kwargs)
             except RuntimeError:
-                print("Warning! No magnetic field data available in the equilibrium IDS.")
+                report.warn("No magnetic field data available in the equilibrium IDS.")
             else:
                 b_field = _extend_equilibrium_magnetic_field(equilibrium, grid.mesh_extent)
 
@@ -184,6 +188,7 @@ def load_edge_plasma(
         grid_subset_index=grid_subset_index,
         split_ion_bundles=split_ion_bundles,
         atomic_data=atomic_data,
+        _report=report,
     )
     profile_indices, source_size = _get_profile_indices(grid_ggd_local, grid_subset_index)
     if profile_indices is not None:
@@ -238,28 +243,10 @@ def load_edge_plasma(
     # -----------------------------------------------
 
     # === Ion/Neutral Species ===
-    for profile in composition.ion + composition.neutral:
-        if profile.species is None:
-            print(f"Warning! Skipping species with missing element or charge: {profile}")
-            continue
-        if profile.species.element is None:
-            print(f"Warning! Skipping species with missing element: {profile}")
-            continue
-        if profile.density_thermal is not None:
-            profile.density = profile.density_thermal
-        if profile.density is None:
-            print(f"Warning! Skipping {profile.species}: density profile is missing.")
-            continue
-        if profile.temperature is None:
-            print(f"Warning! Skipping {profile.species}: temperature profile is missing.")
-            continue
-
-        element = profile.species.element
-        charge = profile.species.z_min
-
+    for element, charge, profile in iter_species_profiles(composition, report):
         try:
-            species = plasma.composition.get(element, charge)
-            print(f"Warning! Skipping {species}: already defined")
+            plasma.composition.get(element, charge)
+            report.warn_species("Skipped {} species already defined in the plasma", profile.species)
             continue
         except ValueError:
             pass
@@ -277,14 +264,17 @@ def load_edge_plasma(
 
     # === Ion Bundles ===
     # Ion bundles are split into their constituent charge states at the composition level.
-    warn_unsupported_species(composition, "ion_bundle")
+    warn_unsupported_species(composition, "ion_bundle", report)
 
     # === Molecular Species ===
     # TODO: properly support molecular species.
     # For now, just issue a warning if any molecule or molecular_bundle species are present in the composition.
-    warn_unsupported_species(composition, "molecule")
-    warn_unsupported_species(composition, "molecular_bundle")
+    warn_unsupported_species(composition, "molecule", report)
+    warn_unsupported_species(composition, "molecular_bundle", report)
 
+    report.time = float(edge_profiles_ids.time[0])
+    if _report is None:
+        report.print_warnings()
     return plasma
 
 

@@ -25,6 +25,7 @@ from numpy.typing import NDArray
 from cherab.core.atomic import AtomicData
 from imas.ids_structure import IDSStructure
 
+from ..._diagnostics import LoadReport
 from ..common import solve_coronal_equilibrium
 from ..common.read import array
 from ..common.species import (
@@ -84,6 +85,8 @@ def load_core_species(
     profile_1d: IDSStructure,
     split_ion_bundles: bool = True,
     atomic_data: AtomicData | None = None,
+    *,
+    _report: LoadReport | None = None,
 ) -> SpeciesComposition:
     """Load core plasma species and their profiles from a given profiles IDS structure.
 
@@ -111,6 +114,7 @@ def load_core_species(
         If unable to determine the species due to missing element information, density profiles,
         or other necessary data.
     """
+    report = _report if _report is not None else LoadReport("Core")
     composition = SpeciesComposition(
         electron=load_core_profiles(profile_1d.electrons, SpeciesData(z_min=-1, z_max=-1)),
     )
@@ -151,10 +155,10 @@ def load_core_species(
             backup_ids = None if len(ion.state) > 1 else ion
 
             for i, state in enumerate(ion.state):
-                species_data = get_ion_state(state, i, elements)
+                species_data = get_ion_state(state, i, elements, _report=report)
                 species_tuple = astuple(species_data)
                 if species_tuple in ion_bundle_uuids or species_tuple in ion_uuids:
-                    print(f"Warning! Skipping duplicated ion: {species_data}")
+                    report.warn_species("Skipped {} duplicate ion profiles", species_data)
                     continue
 
                 profile_data = load_core_profiles(
@@ -211,9 +215,10 @@ def load_core_species(
                                 z_max=species_data.z_max,
                             )
                         except Exception as e:
-                            print(
-                                f"Skipping ion bundle {species_data} "
-                                f"due to error in solving coronal equilibrium: {e}"
+                            report.warn_species(
+                                "Could not solve coronal equilibrium for {} ion bundles",
+                                species_data,
+                                detail=str(e),
                             )
                             composition.ion_bundle.append(profile_data)
                             ion_bundle_uuids.add(astuple(species_data))
@@ -248,7 +253,9 @@ def load_core_species(
 
                 # === Case: Unexpected species type ===
                 else:
-                    print(f"Warning! Skipping ion with unexpected species {species_data}")
+                    report.warn_species(
+                        "Skipped {} ions with unexpected species type", species_data
+                    )
 
         # -------------------
         # === Non-bundled ===
@@ -257,7 +264,7 @@ def load_core_species(
             species_data = get_ion(ion, elements)
             species_tuple = astuple(species_data)
             if species_tuple in ion_uuids:
-                print(f"Warning! Skipping duplicated ion: {species_data}")
+                report.warn_species("Skipped {} duplicate ion profiles", species_data)
             else:
                 profile_data = load_core_profiles(ion, species_data)
                 if species_data.species_type == SpeciesType.ION:
@@ -267,8 +274,8 @@ def load_core_species(
                     composition.molecule.append(profile_data)
                     ion_uuids.add(species_tuple)
                 else:
-                    print(
-                        f"Warning! Skipping non-bundled ion with unexpected species {species_data}"
+                    report.warn_species(
+                        "Skipped {} ions with unexpected species type", species_data
                     )
 
     # ----------------
@@ -292,7 +299,7 @@ def load_core_species(
                 species_data = get_neutral_state(state, elements)
                 species_tuple = astuple(species_data)
                 if species_tuple in neutral_bundle_uuids:
-                    print(f"Warning! Skipping duplicated neutral: {species_data}")
+                    report.warn_species("Skipped {} duplicate neutral profiles", species_data)
                     continue
                 neutral_bundle_uuids.add(species_tuple)
 
@@ -312,7 +319,9 @@ def load_core_species(
                 elif species_data.species_type == SpeciesType.NEUTRAL:
                     composition.neutral.append(profile_data)
                 else:
-                    print(f"Warning! Skipping neutral with unexpected species {species_data}")
+                    report.warn_species(
+                        "Skipped {} neutrals with unexpected species type", species_data
+                    )
 
         # -------------------
         # === Non-bundled ===
@@ -321,7 +330,7 @@ def load_core_species(
             species_data = get_neutral(neutral, elements)
             species_tuple = astuple(species_data)
             if species_tuple in neutral_uuids:
-                print(f"Warning! Skipping duplicated neutral: {species_data}")
+                report.warn_species("Skipped {} duplicate neutral profiles", species_data)
             else:
                 profile_data = load_core_profiles(neutral, species_data)
                 if species_data.species_type == SpeciesType.MOLECULE:
@@ -331,20 +340,23 @@ def load_core_species(
                     composition.neutral.append(profile_data)
                     neutral_uuids.add(species_tuple)
                 else:
-                    print(
-                        f"Warning! Skipping non-bundled neutral with unexpected species: "
-                        f"{species_data}"
+                    report.warn_species(
+                        "Skipped {} neutrals with unexpected species type", species_data
                     )
 
     # Replace missing species temperature with average ion temperature
     t_ion = _get_profile(profile_1d, "t_i_average")
     if t_ion is not None and len(t_ion):
-        species_types = {field.name for field in fields(composition)}
-        species_types.remove("electron")
-        for species_type in species_types:
-            for profile in getattr(composition, species_type):
-                if getattr(profile, "temperature", None) is None:
-                    print(f"Warning! Using average ion temperature for {profile.species}.")
+        for field in fields(composition):
+            if field.name == "electron":
+                continue
+            for profile in getattr(composition, field.name):
+                if profile.temperature is None:
+                    report.warn_species(
+                        "Used average ion temperature for {} species", profile.species
+                    )
                     profile.temperature = t_ion
 
+    if _report is None:
+        report.print_warnings()
     return composition
