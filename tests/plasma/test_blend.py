@@ -1,10 +1,13 @@
+import numpy as np
 import pytest
+from imas.ids_struct_array import IDSStructArray
 from raysect.core.scenegraph import World
 from raysect.primitive import Subtract
 
 from cherab.core import Maxwellian, Plasma
 from cherab.core.atomic.elements import neon
-from cherab.imas.plasma import load_plasma
+from cherab.imas.ids.equilibrium.load_field import MagneticField2DData
+from cherab.imas.plasma import equilibrium, load_plasma
 from cherab.imas.plasma.equilibrium import load_magnetic_field
 
 
@@ -88,6 +91,32 @@ def test_load_plasma_with_magnetic_field(path_iter_jintrac: str):
         # If magnetic field loading fails, test should still pass
         # as this is handled gracefully in the function
         pass
+
+
+@pytest.mark.parametrize("occurrence_core", [0, 99], ids=["core-and-edge", "edge-only"])
+def test_load_plasma_extends_equilibrium_field_over_edge_mesh(
+    path_iter_jintrac: str, occurrence_core: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the edge mesh to extend the field when the IDS omits a component."""
+    read_field = equilibrium.load_magnetic_field_data
+
+    def read_incomplete_field(profiles: IDSStructArray) -> MagneticField2DData:
+        profiles[0].b_field_r = np.empty((0, 0))
+        return read_field(profiles)
+
+    monkeypatch.setattr(equilibrium, "load_magnetic_field_data", read_incomplete_field)
+    eq = equilibrium.load_equilibrium(path_iter_jintrac)
+    plasma = load_plasma(
+        path_iter_jintrac, occurrence_core=occurrence_core, split_ion_bundles=False
+    )
+
+    r, z = eq.magnetic_axis.x, eq.magnetic_axis.y
+    assert plasma.b_field(r, 0.0, z) == eq.b_field(r, z)
+    z_edge = plasma.geometry_transform[2, 3]
+    assert z_edge < eq.z_range[0]
+    assert plasma.b_field(r, 0.0, z_edge).length > 0.0
+    with pytest.raises(ValueError, match="outside of extrapolation range"):
+        plasma.b_field(r, 0.0, z_edge - 1.0)
 
 
 def test_load_plasma_time_threshold(path_iter_jintrac: str):

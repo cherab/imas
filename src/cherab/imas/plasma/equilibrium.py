@@ -17,13 +17,17 @@
 # under the Licence.
 """Module for loading plasma equilibrium and magnetic field from the equilibrium IDS."""
 
+from collections.abc import Mapping
 from typing import Literal, overload
 
 import numpy as np
+from numpy.typing import NDArray
 from raysect.core.math.function.float.function1d import Interpolator1DArray
-from raysect.core.math.function.float.function2d import Interpolator2DArray
+from raysect.core.math.function.float.function2d import Arg2D, Interpolator2DArray
+from raysect.core.math.function.vector3d.function2d import Blend2D as VectorBlend2D
 from raysect.core.math.function.vector3d.function2d import FloatToVector3DFunction2D, Function2D
 
+from cherab.core.math import samplevector2d_grid
 from cherab.imas.ids.equilibrium.load_equilibrium import Equilibrium2DData
 from cherab.tools.equilibrium import EFITEquilibrium
 
@@ -182,7 +186,7 @@ def load_magnetic_field(
     Raises
     ------
     RuntimeError
-        If the equilibrium IDS does not have a time slice.
+        If the equilibrium IDS does not have a time slice or its magnetic field is incomplete.
     """
     with _open_dbentry_for_reading(*args, **kwargs) as entry:
         equilibrium_ids = get_ids_time_slice(
@@ -197,34 +201,56 @@ def load_magnetic_field(
     extra_range_r = b_data.r[-1] - b_data.r[0]
     extra_range_z = b_data.z[-1] - b_data.z[0]
 
-    br = Interpolator2DArray(
+    return _interpolate_magnetic_field(
         b_data.r,
         b_data.z,
-        b_data.b_field_r,
-        "cubic",
-        "linear",
+        (b_data.b_field_r, b_data.b_field_phi, b_data.b_field_z),
         extra_range_r,
         extra_range_z,
     )
-    btor = Interpolator2DArray(
-        b_data.r,
-        b_data.z,
-        b_data.b_field_phi,
-        "cubic",
-        "linear",
-        extra_range_r,
-        extra_range_z,
+
+
+def _interpolate_magnetic_field(
+    r: NDArray[np.float64],
+    z: NDArray[np.float64],
+    components: tuple[NDArray[np.float64], NDArray[np.float64], NDArray[np.float64]],
+    extra_range_r: float,
+    extra_range_z: float,
+) -> Function2D:
+    br, bphi, bz = (
+        Interpolator2DArray(r, z, values, "cubic", "linear", extra_range_r, extra_range_z)
+        for values in components
     )
-    bz = Interpolator2DArray(
-        b_data.r,
-        b_data.z,
-        b_data.b_field_z,
-        "cubic",
-        "linear",
-        extra_range_r,
-        extra_range_z,
+    return FloatToVector3DFunction2D(br, bphi, bz)
+
+
+def _extend_equilibrium_magnetic_field(
+    equilibrium: EFITEquilibrium, mesh_extent: Mapping[str, float]
+) -> Function2D:
+    """Use linear extrapolation where the edge mesh extends beyond the equilibrium grid.
+
+    Returns
+    -------
+    Function2D
+        The original EFIT field within the equilibrium grid and its extrapolation beyond it.
+    """
+    r_min, r_max = equilibrium.r_range
+    z_min, z_max = equilibrium.z_range
+    extra_range_r = max(0.0, r_min - mesh_extent["rmin"], mesh_extent["rmax"] - r_max)
+    extra_range_z = max(0.0, z_min - mesh_extent["zmin"], mesh_extent["zmax"] - z_max)
+    if extra_range_r == 0.0 and extra_range_z == 0.0:
+        return equilibrium.b_field
+
+    r, z = equilibrium.r_data, equilibrium.z_data
+    b = samplevector2d_grid(equilibrium.b_field, r, z)
+    extrapolated_field = _interpolate_magnetic_field(
+        r, z, (b[:, :, 0], b[:, :, 1], b[:, :, 2]), extra_range_r, extra_range_z
     )
-    return FloatToVector3DFunction2D(br, btor, bz)
+
+    # Keep the original EFIT field inside the equilibrium grid.
+    radius, height = Arg2D("x"), Arg2D("y")
+    inside_grid = (radius >= r_min) * (radius <= r_max) * (height >= z_min) * (height <= z_max)
+    return VectorBlend2D(extrapolated_field, equilibrium.b_field, inside_grid)
 
 
 def cocos_11to3(eq_data: Equilibrium2DData) -> None:

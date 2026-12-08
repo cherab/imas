@@ -17,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Use stored total ion and neutral emissivity profiles when available, including all-zero profiles.
+- Prevent edge emission sampling errors when the equilibrium IDS lacks magnetic field components.
+  The plasma loaders now linearly extrapolate the EFIT magnetic field to cover the edge mesh.
+  This fix is planned for 0.8.2.
 
 ### Removed
 
