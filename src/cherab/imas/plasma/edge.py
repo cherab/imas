@@ -47,7 +47,7 @@ from ..ids.common.species import (
 )
 from ..ids.edge_profiles import load_edge_species
 from ..math import UnitVector2D
-from .equilibrium import load_equilibrium, load_magnetic_field
+from .equilibrium import _extend_equilibrium_magnetic_field, load_equilibrium, load_magnetic_field
 from .utility import (
     ZERO_VELOCITY,
     ProfileInterpolator,
@@ -104,6 +104,8 @@ def load_edge_plasma(
     b_field
         Alternative 2D interpolator of the magnetic field vector (Br, Bphi, Bz).
         Default is None. The magnetic field will be loaded from the ``equilibrium`` IDS.
+        If its components are incomplete, the field is derived from the equilibrium and
+        linearly extrapolated to cover the edge mesh.
     time_threshold
         Maximum allowed difference between the requested time and the nearest
         available time, by default `numpy.inf`.
@@ -153,18 +155,6 @@ def load_edge_plasma(
         grid_ggd_local = grid_ggd or edge_profiles_ids.grid_ggd[0]
         grid, subsets, subset_id = load_grid(grid_ggd_local, with_subsets=True, entry=entry)
 
-    # Load magnetic field data. If not provided, try to load from the equilibrium IDS.
-    if b_field is None:
-        try:
-            b_field = load_magnetic_field(*args, time=time, occurrence=occurrence, **kwargs)
-        except RuntimeError:
-            try:
-                b_field = load_equilibrium(
-                    *args, time=time, occurrence=occurrence, **kwargs
-                ).b_field
-            except RuntimeError:
-                print("Warning! No magnetic field data available in the equilibrium IDS.")
-
     try:
         grid_subset_name, grid_subset_index = get_subset_name_index(subset_id, grid_subset_id)
         subset_indices, subset_mask = subsets[grid_subset_name]
@@ -176,6 +166,17 @@ def load_edge_plasma(
             f"Warning! Grid subset with identifier '{grid_subset_id}' not found in {subset_id}.",
         )
         grid_subset_index = 5  # Default to 'Cells' subset index 5
+
+    if b_field is None:
+        try:
+            b_field = load_magnetic_field(*args, time=time, occurrence=occurrence, **kwargs)
+        except RuntimeError:
+            try:
+                equilibrium = load_equilibrium(*args, time=time, occurrence=occurrence, **kwargs)
+            except RuntimeError:
+                print("Warning! No magnetic field data available in the equilibrium IDS.")
+            else:
+                b_field = _extend_equilibrium_magnetic_field(equilibrium, grid.mesh_extent)
 
     # Load species composition
     composition = load_edge_species(

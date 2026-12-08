@@ -43,7 +43,7 @@ from ..ids.edge_profiles import load_edge_species
 from ..math.blend import blend_core_edge_functions
 from .core import get_core_interpolators, load_core_plasma
 from .edge import _get_profile_indices, get_edge_interpolators, load_edge_plasma
-from .equilibrium import load_equilibrium, load_magnetic_field
+from .equilibrium import _extend_equilibrium_magnetic_field, load_equilibrium, load_magnetic_field
 from .utility import (
     ZERO_VELOCITY,
     ProfileInterpolator,
@@ -125,6 +125,8 @@ def load_plasma(
     b_field
         Alternative 2D interpolator of the magnetic field vector (Br, Bphi, Bz).
         By default None: the magnetic field is loaded from the ``equilibrium`` IDS.
+        If its components are incomplete, the field is derived from the equilibrium and
+        linearly extrapolated to cover the edge mesh.
     psi_interpolator
         Alternative ``psi_norm(rho_tor_norm)`` interpolator.
         Used only if ``psi`` is missing in the core grid. By default None.
@@ -239,7 +241,7 @@ def load_plasma(
     if not len(edge_profiles_ids.ggd):
         raise RuntimeError("The 'ggd' AOS of the edge_profiles IDS is empty.")
 
-    # Load equilibrium and magnetic field data
+    # Load equilibrium data
     if equilibrium is None:
         equilibrium, psi_interp = load_equilibrium(
             *args, time=time, with_psi_interpolator=True, **kwargs
@@ -248,12 +250,6 @@ def load_plasma(
 
     if not isinstance(equilibrium, EFITEquilibrium):
         raise ValueError("Argument equilibrium must be a EFITEquilibrium instance.")
-
-    if b_field is None:
-        try:
-            b_field = load_magnetic_field(*args, time=time, **kwargs)
-        except RuntimeError:
-            b_field = equilibrium.b_field
 
     # If no mask is provided, use the inside_lcfs function of the equilibrium as the default mask.
     mask = mask or equilibrium.inside_lcfs
@@ -298,6 +294,12 @@ def load_plasma(
             f"Warning! Grid subset with identifier '{grid_subset_id}' not found in {subset_id}.",
         )
         grid_subset_index = 5  # Default to 'Cells' subset index 5
+
+    if b_field is None:
+        try:
+            b_field = load_magnetic_field(*args, time=time, **kwargs)
+        except RuntimeError:
+            b_field = _extend_equilibrium_magnetic_field(equilibrium, grid.mesh_extent)
 
     composition_edge = load_edge_species(
         edge_profiles_ids.ggd[0],
