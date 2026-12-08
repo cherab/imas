@@ -1,4 +1,4 @@
-"""Console reporting for plasma and species loading."""
+"""Console reporting for data loaders."""
 
 from __future__ import annotations
 
@@ -11,6 +11,14 @@ if TYPE_CHECKING:
     from .ids.common.species import SpeciesData
 
 _console = Console()
+
+
+def print_warning(source: str, message: str) -> None:
+    """Print a loader warning to standard output."""
+    _console.print(
+        Text.assemble(("WARNING", "bold yellow"), f"  {source}: {message}"),
+        soft_wrap=True,
+    )
 
 
 class LoadReport:
@@ -36,20 +44,14 @@ class LoadReport:
     def print_warnings(self) -> None:
         """Print each warning once, listing the species affected by each reason."""
         for message in self._warnings:
-            self._print_warning(message)
+            print_warning(self.region, message)
         for message, labels in self._species.items():
             names = ", ".join(sorted(set(labels)))
             count = len(labels)
             summary = f"{message.format(count, plural='' if count == 1 else 's')} ({names})"
             if detail := self._details.get(message):
                 summary += f". Example error: {detail}"
-            self._print_warning(summary)
-
-    def _print_warning(self, message: str) -> None:
-        _console.print(
-            Text.assemble(("WARNING", "bold yellow"), f"  {self.region}: {message}"),
-            soft_wrap=True,
-        )
+            print_warning(self.region, summary)
 
 
 def print_load_summary(*reports: LoadReport) -> None:

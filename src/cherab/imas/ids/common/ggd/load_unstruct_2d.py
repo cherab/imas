@@ -26,6 +26,7 @@ from numpy.typing import NDArray
 from imas.ids_defs import EMPTY_INT
 from imas.ids_structure import IDSStructArray, IDSStructure
 
+from ...._diagnostics import print_warning
 from ....ggd.unstruct_2d_mesh import UnstructGrid2D
 from ..read import array, number
 
@@ -119,7 +120,7 @@ def load_unstruct_grid_2d(
     # references are expressed in the original face numbering.
     face_to_cell = np.full(num_faces, -1, dtype=np.int32)
     valid_face = np.ones(num_faces, dtype=bool)
-    winding_ok = True
+    unverified_winding = 0
 
     for i_face in range(num_faces):
         face = faces[i_face]
@@ -167,13 +168,18 @@ def load_unstruct_grid_2d(
                     cell1[i] = pair[1] if cell1[i - 2] == pair[0] else pair[0]
                 cell = cell1
             else:
-                winding_ok = False
+                unverified_winding += 1
 
         face_to_cell[i_face] = len(cells)
         cells.append(cell)
 
-    if not winding_ok:
-        print("Warning! Unable to verify that the cell nodes are in the winding order.")
+    if unverified_winding:
+        cells_label = "cell" if unverified_winding == 1 else "cells"
+        print_warning(
+            "GGD",
+            f"Could not verify node winding order for {unverified_winding} {cells_label}. "
+            "Used the input node order.",
+        )
 
     grid = UnstructGrid2D(vertices, cells, valid_face, name=grid_name)
 
@@ -183,7 +189,8 @@ def load_unstruct_grid_2d(
     # Reading grid subsets (2D only)
     subsets: dict[str, tuple[NDArray[np.int32], NDArray[np.bool_]]] = {}
     subset_id: dict[str, int] = {}
-    for subset in grid_ggd.grid_subset:
+    skipped_subsets: list[str] = []
+    for position, subset in enumerate(grid_ggd.grid_subset, start=1):
         subset_index = number(subset.identifier, "index", required=False)
         dimension_is_2d = number(subset, "dimension", required=False) == DIMENSION.FACE + 1
         known_subset_id: bool = subset_index in _KNOWN_2D_SUBSET_IDS
@@ -194,10 +201,7 @@ def load_unstruct_grid_2d(
             valid_subset = np.ones_like(indices, dtype=bool)
             for i_elm, element in enumerate(subset.element):
                 if len(element.object) > 1:
-                    print(
-                        f"Warning! Skipping grid subset {name}, "
-                        + "because it includes cells not present in the original grid."
-                    )
+                    skipped_subsets.append(name or f"grid_subset({position})")
                     break
                 index = (
                     number(element.object[0], "index", required=False) if element.object else None
@@ -212,5 +216,14 @@ def load_unstruct_grid_2d(
             else:
                 subsets[name] = (indices[valid_subset], valid_subset)
                 subset_id[name] = EMPTY_INT if subset_index is None else int(subset_index)
+
+    if skipped_subsets:
+        subset_label = "subset" if len(skipped_subsets) == 1 else "subsets"
+        names = ", ".join(sorted(skipped_subsets))
+        print_warning(
+            "GGD",
+            f"Skipped {len(skipped_subsets)} grid {subset_label} with elements "
+            f"referencing multiple objects ({names})",
+        )
 
     return grid, subsets, subset_id
