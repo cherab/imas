@@ -29,7 +29,7 @@ classifiers = [
 ]
 dependencies = [
   "cherab>=1.6.1rc1,<1.7",
-  "imas-python[netcdf]",
+  "imas-python[netcdf]>=2.3",
   "pooch",
   "rich",
   "typing-extensions; python_version < '3.12'",
