@@ -119,7 +119,7 @@
     "n_phi = len(phis)\n",
     "rad = np.zeros((n_r, n_z, n_phi), dtype=float)\n",
     "for i, j, k in np.ndindex(n_r, n_z, n_phi):\n",
-    "    rad[i, j, k] = emitter.material.radiation_function(\n",
+    "    rad[i, j, k] = emitter.material.material.radiation_function(\n",
     "        r_pts[i] * np.cos(np.deg2rad(phis[k])),\n",
     "        r_pts[i] * np.sin(np.deg2rad(phis[k])),\n",
     "        z_pts[j],\n",
@@ -292,7 +292,7 @@
     "\n",
     "rad_xyz = np.zeros((len(x_pts), len(y_pts), len(z_pts)), dtype=float)\n",
     "for i, j, k in np.ndindex(len(x_pts), len(y_pts), len(z_pts)):\n",
-    "    rad_xyz[i, j, k] = emitter.material.radiation_function(x_pts[i], y_pts[j], z_pts[k])"
+    "    rad_xyz[i, j, k] = emitter.material.material.radiation_function(x_pts[i], y_pts[j], z_pts[k])"
    ]
   },
   {

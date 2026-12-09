@@ -11,7 +11,6 @@ cherab.imas.ids.common
 
       solve_coronal_equilibrium
       get_ids_time_slice
-      get_ids_numeric_field
       parse_ids_path_fragment
       resolve_ids_path_reference
       load_ids_path_reference
@@ -36,3 +35,4 @@ cherab.imas.ids.common
    ggd
    grid_radial
    species
+   read
