@@ -1,0 +1,18 @@
+cherab.imas.ids.common.read
+===========================
+
+.. automodule:: cherab.imas.ids.common.read
+
+
+   .. rubric:: Functions
+
+   .. autosummary::
+      :toctree:
+
+      array
+      identifier
+      number
+      path
+
+
+
