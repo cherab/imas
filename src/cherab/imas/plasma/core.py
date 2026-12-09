@@ -35,6 +35,7 @@ from cherab.imas.ids.core_profiles.load_profiles import ProfileData
 from cherab.tools.equilibrium import EFITEquilibrium
 
 from .._dbentry import _open_dbentry_for_reading
+from .._diagnostics import LoadReport
 from ..ids.common import get_ids_time_slice
 from ..ids.common.grid_radial import get_psi_norm, load_core_grid
 from ..ids.core_profiles import load_core_species
@@ -43,6 +44,7 @@ from .utility import (
     ZERO_VELOCITY,
     ProfileInterpolator,
     get_entry_reference,
+    iter_species_profiles,
     warn_unsupported_species,
 )
 
@@ -60,6 +62,7 @@ def load_core_plasma(
     split_ion_bundles: bool = True,
     atomic_data: AtomicData | None = None,
     parent: _NodeBase | None = None,
+    _report: LoadReport | None = None,
     **kwargs,
 ) -> Plasma:
     """Load core profiles and create a `~cherab.core.plasma.node.Plasma` object.
@@ -125,6 +128,7 @@ def load_core_plasma(
         If the ``equilibrium`` argument is not an `~cherab.tools.equilibrium.efit.EFITEquilibrium`
         instance when provided.
     """
+    report = _report if _report is not None else LoadReport("Core")
     # ---------------------------------------------------------
     # === Load core profiles and equilibrium data from IMAS ===
     # ---------------------------------------------------------
@@ -171,6 +175,7 @@ def load_core_plasma(
         core_profiles_ids.profiles_1d[0],
         split_ion_bundles=split_ion_bundles,
         atomic_data=atomic_data,
+        _report=report,
     )
 
     # ----------------------------
@@ -218,28 +223,10 @@ def load_core_plasma(
     # -----------------------------------------------
 
     # === Ion/Neutral Species ===
-    for profile in composition.ion + composition.neutral:
-        if profile.species is None:
-            print(f"Warning! Skipping species with missing element or charge: {profile}")
-            continue
-        if profile.species.element is None:
-            print(f"Warning! Skipping species with missing element: {profile}")
-            continue
-        if profile.density_thermal is not None:
-            profile.density = profile.density_thermal
-        if profile.density is None:
-            print(f"Warning! Skipping {profile.species}: density profile is missing.")
-            continue
-        if profile.temperature is None:
-            print(f"Warning! Skipping {profile.species}: temperature profile is missing.")
-            continue
-
-        element = profile.species.element
-        charge = profile.species.z_min
-
+    for element, charge, profile in iter_species_profiles(composition, report):
         try:
-            species = plasma.composition.get(element, charge)
-            print(f"Warning! Skipping {species}: already defined")
+            plasma.composition.get(element, charge)
+            report.warn_species("Skipped {} species already defined in the plasma", profile.species)
             continue
         except ValueError:
             pass
@@ -257,14 +244,17 @@ def load_core_plasma(
 
     # === Ion Bundles ===
     # Ion bundles are split into their constituent charge states at the composition level.
-    warn_unsupported_species(composition, "ion_bundle")
+    warn_unsupported_species(composition, "ion_bundle", report)
 
     # === Molecular Species ===
     # TODO: properly support molecular species.
     # For now, just issue a warning if any molecule or molecular_bundle species are present in the composition.
-    warn_unsupported_species(composition, "molecule")
-    warn_unsupported_species(composition, "molecular_bundle")
+    warn_unsupported_species(composition, "molecule", report)
+    warn_unsupported_species(composition, "molecular_bundle", report)
 
+    report.time = float(core_profiles_ids.time[0])
+    if _report is None:
+        report.print_warnings()
     return plasma
 
 

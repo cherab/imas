@@ -23,21 +23,23 @@ import numpy as np
 from numpy.typing import NDArray
 
 from cherab.core.atomic import AtomicData
-from imas.ids_primitive import IDSNumericArray
-from imas.ids_structure import IDSStructArray, IDSStructure
+from imas.ids_structure import IDSStructure
 
+from ..._diagnostics import LoadReport
 from ..common import solve_coronal_equilibrium
+from ..common.ggd.load_data import find_subset
+from ..common.read import array
 from ..common.species import (
     ProfileData,
     SpeciesComposition,
     SpeciesData,
     SpeciesType,
-    VelocityData,
     get_elements,
     get_ion,
     get_ion_state,
     get_neutral,
     get_neutral_state,
+    read_profile_data,
 )
 
 __all__ = [
@@ -52,27 +54,11 @@ def _get_profile(
     grid_subset_index: int,
     name2: str | None = None,
 ) -> NDArray[np.float64] | None:
-    struct_arr = getattr(ids_struct, name, None)
-    if isinstance(struct_arr, IDSStructArray):
-        for sub_struct in struct_arr:
-            index = getattr(sub_struct, "grid_subset_index", None)
-            if index is None:
-                return None
-            elif index == grid_subset_index:
-                data = getattr(sub_struct, "values", None)
-                if isinstance(data, IDSNumericArray):
-                    return np.asarray(data) if len(data) else None
-                elif data is None:
-                    data = getattr(sub_struct, name2, None) if name2 is not None else None
-                    if isinstance(data, IDSNumericArray):
-                        return np.asarray(data) if len(data) else None
-                    else:
-                        return None
-                else:
-                    return None
+    subset = find_subset(ids_struct, name, grid_subset_index)
+    if subset is None:
         return None
-    else:
-        return None
+    field = "values" if name2 is None or hasattr(subset, "values") else name2
+    return array(subset, field, required=False)
 
 
 def load_edge_profiles(
@@ -100,32 +86,13 @@ def load_edge_profiles(
     `.ProfileData`
         Instance of the `.ProfileData` dataclass containing the loaded profiles.
     """
-    profiles = ProfileData(species)
-    velocities = VelocityData()
 
-    for field in fields(profiles):
-        match field.name:
-            case "velocity":
-                for field2 in fields(velocities):
-                    data = _get_profile(
-                        species_struct, field.name, grid_subset_index, name2=field2.name
-                    )
-                    if data is None and backup_species_struct is not None:
-                        data = _get_profile(
-                            backup_species_struct, field.name, grid_subset_index, name2=field2.name
-                        )
-                    setattr(velocities, field2.name, data)
-                setattr(profiles, field.name, velocities)
-            case "species":
-                # species data is not stored in the profile structure, skip loading it here
-                continue
-            case _:
-                data = _get_profile(species_struct, field.name, grid_subset_index)
-                if data is None and backup_species_struct is not None:
-                    data = _get_profile(backup_species_struct, field.name, grid_subset_index)
-                setattr(profiles, field.name, data)
+    def read_field(
+        node: IDSStructure, name: str, component: str | None
+    ) -> NDArray[np.float64] | None:
+        return _get_profile(node, name, grid_subset_index, component)
 
-    return profiles
+    return read_profile_data(species, species_struct, backup_species_struct, read_field)
 
 
 def load_edge_species(
@@ -133,6 +100,8 @@ def load_edge_species(
     grid_subset_index: int = 5,
     split_ion_bundles: bool = True,
     atomic_data: AtomicData | None = None,
+    *,
+    _report: LoadReport | None = None,
 ) -> SpeciesComposition:
     """Load edge plasma species and their profiles from a given GGD structure.
 
@@ -162,6 +131,7 @@ def load_edge_species(
         If unable to determine the species due to missing element information, density profiles,
         or other necessary data.
     """
+    report = _report if _report is not None else LoadReport("Edge")
     composition = SpeciesComposition(
         electron=load_edge_profiles(
             ggd_struct.electrons, SpeciesData(z_min=-1, z_max=-1), grid_subset_index
@@ -204,10 +174,10 @@ def load_edge_species(
             backup_ids = None if len(ion.state) > 1 else ion
 
             for i, state in enumerate(ion.state):
-                species_data = get_ion_state(state, i, elements, grid_subset_index)
+                species_data = get_ion_state(state, i, elements, grid_subset_index, _report=report)
                 species_tuple = astuple(species_data)
                 if species_tuple in ion_bundle_uuids or species_tuple in ion_uuids:
-                    print(f"Warning! Skipping duplicated ion: {species_data}")
+                    report.warn_species("Skipped {} duplicate ion profiles", species_data)
                     continue
 
                 profile_data = load_edge_profiles(
@@ -260,9 +230,10 @@ def load_edge_species(
                                 z_max=species_data.z_max,
                             )
                         except Exception as e:
-                            print(
-                                f"Skipping ion bundle {species_data} "
-                                f"due to error in solving coronal equilibrium: {e}"
+                            report.warn_species(
+                                "Could not solve coronal equilibrium for {} ion bundles",
+                                species_data,
+                                detail=str(e),
                             )
                             composition.ion_bundle.append(profile_data)
                             ion_bundle_uuids.add(astuple(species_data))
@@ -297,7 +268,9 @@ def load_edge_species(
 
                 # === Case: Unexpected species type ===
                 else:
-                    print(f"Warning! Skipping ion with unexpected species {species_data}")
+                    report.warn_species(
+                        "Skipped {} ions with unexpected species type", species_data
+                    )
 
         # -------------------
         # === Non-bundled ===
@@ -306,7 +279,7 @@ def load_edge_species(
             species_data = get_ion(ion, elements)
             species_tuple = astuple(species_data)
             if species_tuple in ion_uuids:
-                print(f"Warning! Skipping duplicated ion: {species_data}")
+                report.warn_species("Skipped {} duplicate ion profiles", species_data)
             else:
                 profile_data = load_edge_profiles(ion, species_data, grid_subset_index)
                 if species_data.species_type == SpeciesType.ION:
@@ -316,8 +289,8 @@ def load_edge_species(
                     composition.molecule.append(profile_data)
                     ion_uuids.add(species_tuple)
                 else:
-                    print(
-                        f"Warning! Skipping non-bundled ion with unexpected species {species_data}"
+                    report.warn_species(
+                        "Skipped {} ions with unexpected species type", species_data
                     )
 
     # ----------------
@@ -341,7 +314,7 @@ def load_edge_species(
                 species_data = get_neutral_state(state, elements)
                 species_tuple = astuple(species_data)
                 if species_tuple in neutral_bundle_uuids:
-                    print(f"Warning! Skipping duplicated neutral: {species_data}")
+                    report.warn_species("Skipped {} duplicate neutral profiles", species_data)
                     continue
                 neutral_bundle_uuids.add(species_tuple)
 
@@ -361,7 +334,9 @@ def load_edge_species(
                 elif species_data.species_type == SpeciesType.NEUTRAL:
                     composition.neutral.append(profile_data)
                 else:
-                    print(f"Warning! Skipping neutral with unexpected species: {species_data}")
+                    report.warn_species(
+                        "Skipped {} neutrals with unexpected species type", species_data
+                    )
 
         # -------------------
         # === Non-bundled ===
@@ -370,7 +345,7 @@ def load_edge_species(
             species_data = get_neutral(neutral, elements)
             species_tuple = astuple(species_data)
             if species_tuple in neutral_uuids:
-                print(f"Warning! Skipping duplicated neutral: {species_data}")
+                report.warn_species("Skipped {} duplicate neutral profiles", species_data)
             else:
                 profile_data = load_edge_profiles(neutral, species_data, grid_subset_index, None)
                 if species_data.species_type == SpeciesType.MOLECULE:
@@ -380,20 +355,23 @@ def load_edge_species(
                     composition.neutral.append(profile_data)
                     neutral_uuids.add(species_tuple)
                 else:
-                    print(
-                        f"Warning! Skipping non-bundled neutral with unexpected species: "
-                        f"{species_data}"
+                    report.warn_species(
+                        "Skipped {} neutrals with unexpected species type", species_data
                     )
 
     # Replace missing species temperature with average ion temperature
     t_ion = _get_profile(ggd_struct, "t_i_average", grid_subset_index)
     if t_ion is not None:
-        species_types = {field.name for field in fields(composition)}
-        species_types.remove("electron")
-        for species_type in species_types:
-            for profile in getattr(composition, species_type):
-                if getattr(profile, "temperature", None) is None:
-                    print(f"Warning! Using average ion temperature for the {profile.species}.")
+        for field in fields(composition):
+            if field.name == "electron":
+                continue
+            for profile in getattr(composition, field.name):
+                if profile.temperature is None:
+                    report.warn_species(
+                        "Used average ion temperature for {} species", profile.species
+                    )
                     profile.temperature = t_ion
 
+    if _report is None:
+        report.print_warnings()
     return composition

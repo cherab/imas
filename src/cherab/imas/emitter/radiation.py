@@ -45,6 +45,7 @@ from ..ggd.base_mesh import InterpolatorCacheMode
 from ..ids.common import get_ids_time_slice, load_ids_path_reference, resolve_ids_path_reference
 from ..ids.common.ggd import load_grid
 from ..ids.common.grid_radial import GridData, get_psi_norm, load_core_grid
+from ..ids.common.read import number
 from ..ids.radiation import load_core_emissivity, load_ggd_emissivity
 from ..math import FourierBezierConstructor
 from ..math.blend import blend_core_edge_functions
@@ -64,7 +65,10 @@ def _load_emissivity_values(
 
     for process in processes:
         # Validate process
-        if process_indices is not None and process.identifier.index.value not in process_indices:
+        if (
+            process_indices is not None
+            and number(process.identifier, "index", required=False) not in process_indices
+        ):
             continue
 
         # Values (profiles_1d)
@@ -523,7 +527,7 @@ def load_radiation_emitter(
             # Validate process
             if (
                 process_indices is not None
-                and process.identifier.index.value not in process_indices
+                and number(process.identifier, "index", required=False) not in process_indices
             ):
                 continue
 

@@ -1,16 +1,23 @@
+import numpy as np
 import pytest
+from imas.ids_struct_array import IDSStructArray
 from raysect.core.scenegraph import World
 from raysect.primitive import Subtract
 
 from cherab.core import Maxwellian, Plasma
 from cherab.core.atomic.elements import neon
-from cherab.imas.plasma import load_plasma
+from cherab.imas.ids.common.species import ProfileData, SpeciesComposition, SpeciesData
+from cherab.imas.ids.equilibrium.load_field import MagneticField2DData
+from cherab.imas.plasma import blend, equilibrium, load_plasma
 from cherab.imas.plasma.equilibrium import load_magnetic_field
 
 
-def test_load_plasma(path_iter_jintrac: str):
+def test_load_plasma(path_iter_jintrac: str, capsys: pytest.CaptureFixture[str]):
     """Test basic loading of plasma data from an IMAS file."""
     plasma = load_plasma(path_iter_jintrac)
+
+    output = capsys.readouterr().out
+    assert "Loaded core + edge plasma (core 465.049527 s, edge 465.049527 s)" in output
 
     # Test that a Plasma object is returned
     assert isinstance(plasma, Plasma)
@@ -38,6 +45,62 @@ def test_load_plasma(path_iter_jintrac: str):
 
     # Expecting all charge states from 0 to Z for Ne
     assert len(ion_charges) == neon.atomic_number + 1
+
+
+@pytest.mark.parametrize(
+    ("options", "loaded_region", "missing_region", "reason"),
+    [
+        ({"occurrence_core": 99}, "edge", "core", "occurrence 99 is not found"),
+        ({"occurrence_edge": 99}, "core", "edge", "occurrence 99 is not found"),
+        (
+            {"time": 465, "time_edge": 0, "time_threshold": 1},
+            "core",
+            "edge",
+            "exceeds the specified threshold",
+        ),
+    ],
+)
+def test_load_plasma_reports_fallback(
+    path_iter_jintrac: str,
+    options: dict[str, int],
+    loaded_region: str,
+    missing_region: str,
+    reason: str,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    plasma = load_plasma(path_iter_jintrac, split_ion_bundles=False, **options)
+
+    assert isinstance(plasma, Plasma)
+    output = capsys.readouterr().out
+    assert f"Loaded {loaded_region} only plasma ({loaded_region} 465.049527 s)" in output
+    assert f"WARNING  {missing_region.title()}: Profiles unavailable" in output
+    assert reason in output
+
+
+def test_load_plasma_groups_species_warnings(
+    path_iter_jintrac: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    load_core_species = blend.load_core_species
+
+    def load_incomplete_core_species(*args, **kwargs) -> SpeciesComposition:
+        composition = load_core_species(*args, **kwargs)
+        composition.ion.extend(
+            ProfileData(SpeciesData(z_min=charge, z_max=charge, element=neon)) for charge in (2, 3)
+        )
+        return composition
+
+    monkeypatch.setattr(blend, "load_core_species", load_incomplete_core_species)
+    load_plasma(path_iter_jintrac, split_ion_bundles=False)
+
+    output = capsys.readouterr().out
+    assert output.count("species with missing density") == 1
+    assert "WARNING  Core: Skipped 2 species with missing density (Ne 2+, Ne 3+)" in output
+    average_temperature = [
+        line for line in output.splitlines() if "Used average ion temperature" in line
+    ]
+    assert len(average_temperature) == 1
+    assert average_temperature[0].startswith("WARNING  Edge: Used average ion temperature")
+    assert "He 2+" in average_temperature[0]
 
 
 def test_load_plasma_with_time(path_iter_jintrac: str):
@@ -88,6 +151,32 @@ def test_load_plasma_with_magnetic_field(path_iter_jintrac: str):
         # If magnetic field loading fails, test should still pass
         # as this is handled gracefully in the function
         pass
+
+
+@pytest.mark.parametrize("occurrence_core", [0, 99], ids=["core-and-edge", "edge-only"])
+def test_load_plasma_extends_equilibrium_field_over_edge_mesh(
+    path_iter_jintrac: str, occurrence_core: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Use the edge mesh to extend the field when the IDS omits a component."""
+    read_field = equilibrium.load_magnetic_field_data
+
+    def read_incomplete_field(profiles: IDSStructArray) -> MagneticField2DData:
+        profiles[0].b_field_r = np.empty((0, 0))
+        return read_field(profiles)
+
+    monkeypatch.setattr(equilibrium, "load_magnetic_field_data", read_incomplete_field)
+    eq = equilibrium.load_equilibrium(path_iter_jintrac)
+    plasma = load_plasma(
+        path_iter_jintrac, occurrence_core=occurrence_core, split_ion_bundles=False
+    )
+
+    r, z = eq.magnetic_axis.x, eq.magnetic_axis.y
+    assert plasma.b_field(r, 0.0, z) == eq.b_field(r, z)
+    z_edge = plasma.geometry_transform[2, 3]
+    assert z_edge < eq.z_range[0]
+    assert plasma.b_field(r, 0.0, z_edge).length > 0.0
+    with pytest.raises(ValueError, match="outside of extrapolation range"):
+        plasma.b_field(r, 0.0, z_edge - 1.0)
 
 
 def test_load_plasma_time_threshold(path_iter_jintrac: str):

@@ -1,13 +1,15 @@
-import numpy as np
 import pytest
+from imas import IDSFactory
 from imas.db_entry import DBEntry
+from imas.ids_toplevel import IDSToplevel
 
 from cherab.imas.ids.common import get_ids_time_slice
 
 
-class _FakeIDS:
-    def __init__(self, time):
-        self.time = np.asarray(time)
+def _radiation_ids(times: list[float]) -> IDSToplevel:
+    ids = IDSFactory().radiation()
+    ids.time = times
+    return ids
 
 
 class _FallbackOnlyEntry(DBEntry):
@@ -23,7 +25,7 @@ class _FallbackOnlyEntry(DBEntry):
 
 
 def test_get_ids_time_slice_warns_for_single_time_fallback() -> None:
-    entry = _FallbackOnlyEntry(_FakeIDS([0.25]))
+    entry = _FallbackOnlyEntry(_radiation_ids([0.25]))
 
     with pytest.warns(RuntimeWarning, match="Falling back to 'get' method"):
         ids = get_ids_time_slice(entry, "radiation", time=0.25)
@@ -32,10 +34,10 @@ def test_get_ids_time_slice_warns_for_single_time_fallback() -> None:
 
 
 def test_get_ids_time_slice_reslices_multi_time_fallback(monkeypatch) -> None:
-    entry = _FallbackOnlyEntry(_FakeIDS([0.1, 0.2, 0.3]))
+    entry = _FallbackOnlyEntry(_radiation_ids([0.1, 0.2, 0.3]))
 
     def _fake_reslice(*args, **kwargs):
-        return _FakeIDS([0.2])
+        return _radiation_ids([0.2])
 
     monkeypatch.setattr("cherab.imas.ids.common.slice._slice_via_memory_backend", _fake_reslice)
 
@@ -47,7 +49,7 @@ def test_get_ids_time_slice_reslices_multi_time_fallback(monkeypatch) -> None:
 
 
 def test_get_ids_time_slice_warns_when_multi_time_reslice_fails(monkeypatch) -> None:
-    entry = _FallbackOnlyEntry(_FakeIDS([0.1, 0.2, 0.3]))
+    entry = _FallbackOnlyEntry(_radiation_ids([0.1, 0.2, 0.3]))
 
     def _failing_reslice(*args, **kwargs):
         raise RuntimeError("boom")

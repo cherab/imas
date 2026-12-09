@@ -1,9 +1,9 @@
 from dataclasses import dataclass, field
-from types import SimpleNamespace
 from typing import cast
 
 import numpy as np
 import pytest
+from imas import IDSFactory
 from imas.ids_defs import EMPTY_FLOAT
 from imas.ids_structure import IDSStructure
 from rich.text import Text
@@ -30,6 +30,18 @@ class ExtendedSpeciesComposition(SpeciesComposition):
     diagnostic: list[ExtendedProfileData] = field(default_factory=list)
 
 
+def make_state(species: str, **fields: object) -> IDSStructure:
+    profiles = IDSFactory(version="4.1.0").core_profiles().profiles_1d
+    profiles.resize(1)
+    entries = getattr(profiles[0], species)
+    entries.resize(1)
+    entries[0].state.resize(1)
+    state = entries[0].state[0]
+    for name, value in fields.items():
+        setattr(state, name, value)
+    return state
+
+
 @pytest.mark.parametrize(
     ("vibrational_mode", "vibrational_level"),
     [
@@ -41,13 +53,14 @@ def test_get_neutral_state_classifies_d2_as_molecule(
     vibrational_mode: str,
     vibrational_level: float,
 ) -> None:
-    state = SimpleNamespace(
+    state = make_state(
+        "neutral",
         electron_configuration="",
         vibrational_mode=vibrational_mode,
         vibrational_level=vibrational_level,
     )
 
-    species = get_neutral_state(cast(IDSStructure, state), (deuterium, deuterium))
+    species = get_neutral_state(state, (deuterium, deuterium))
 
     assert species.species_type is SpeciesType.MOLECULE
     assert species.elements == (deuterium, deuterium)
@@ -70,7 +83,8 @@ def test_get_ion_state_classifies_molecular_species(
     z_max: float,
     species_type: SpeciesType,
 ) -> None:
-    state = SimpleNamespace(
+    state = make_state(
+        "ion",
         z_min=z_min,
         z_max=z_max,
         electron_configuration="",
@@ -78,7 +92,7 @@ def test_get_ion_state_classifies_molecular_species(
         vibrational_level=EMPTY_FLOAT,
     )
 
-    species = get_ion_state(cast(IDSStructure, state), 0, (deuterium, deuterium))
+    species = get_ion_state(state, 0, (deuterium, deuterium))
 
     assert species.species_type is species_type
     assert species.elements == (deuterium, deuterium)
@@ -87,7 +101,8 @@ def test_get_ion_state_classifies_molecular_species(
 
 
 def test_molecular_ion_string_includes_charge() -> None:
-    state = SimpleNamespace(
+    state = make_state(
+        "ion",
         z_min=1.0,
         z_max=1.0,
         electron_configuration="",
@@ -95,7 +110,7 @@ def test_molecular_ion_string_includes_charge() -> None:
         vibrational_level=EMPTY_FLOAT,
     )
 
-    species = get_ion_state(cast(IDSStructure, state), 0, (deuterium, deuterium))
+    species = get_ion_state(state, 0, (deuterium, deuterium))
 
     assert str(species) == "D-D molecule (z=+1)"
     assert species.compact_label() == "D-D +"

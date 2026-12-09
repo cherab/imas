@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from colorsys import hsv_to_rgb
 from dataclasses import dataclass, field, fields, is_dataclass
 from enum import Enum
@@ -31,9 +32,12 @@ from rich.text import Text
 from rich.tree import Tree
 
 from cherab.core.atomic.elements import Element, Isotope, lookup_isotope
-from imas.ids_defs import EMPTY_FLOAT, EMPTY_INT
 from imas.ids_struct_array import IDSStructArray
 from imas.ids_structure import IDSStructure
+
+from ..._diagnostics import LoadReport
+from .ggd.load_data import get_ggd_subset_data
+from .read import array, number
 
 __all__ = [
     "SpeciesType",
@@ -273,6 +277,38 @@ class ProfileData:
         return tuple(shapes)
 
 
+def read_profile_data(
+    species: SpeciesData,
+    primary: IDSStructure,
+    backup: IDSStructure | None,
+    read_field: Callable[[IDSStructure, str, str | None], NDArray[np.float64] | None],
+) -> ProfileData:
+    """Load scalar profiles and velocity components, falling back per field.
+
+    Returns
+    -------
+    ProfileData
+        Species profiles with missing values supplied by the optional backup.
+    """
+
+    def read(name: str, component: str | None = None) -> NDArray[np.float64] | None:
+        value = read_field(primary, name, component)
+        if value is None and backup is not None:
+            return read_field(backup, name, component)
+        return value
+
+    profiles = ProfileData(species)
+    for profile_field in fields(profiles):
+        if profile_field.name == "velocity":
+            velocity = VelocityData()
+            for component in fields(velocity):
+                setattr(velocity, component.name, read("velocity", component.name))
+            profiles.velocity = velocity
+        elif profile_field.name != "species":
+            setattr(profiles, profile_field.name, read(profile_field.name))
+    return profiles
+
+
 @dataclass
 class SpeciesComposition:
     """Dataclass for storing the composition of the plasma species."""
@@ -425,6 +461,8 @@ def get_ion_state(
     state_index: int,
     elements: tuple[Element, ...],
     grid_subset_index: int | None = None,
+    *,
+    _report: LoadReport | None = None,
 ) -> SpeciesData:
     """Get a unique identifier for an ion state.
 
@@ -444,46 +482,30 @@ def get_ion_state(
     `.SpeciesData`
         Instance of the `SpeciesData` dataclass representing the ion state.
     """
-    if state.z_min == EMPTY_FLOAT or state.z_max == EMPTY_FLOAT:
-        if grid_subset_index is None:  # 1D profiles
-            z_average = state.z_average_1d
+    lower = number(state, "z_min", required=False)
+    upper = number(state, "z_max", required=False)
+    source = None
+    if lower is None or upper is None:
+        average = (
+            array(state, "z_average_1d", required=False)
+            if grid_subset_index is None
+            else get_ggd_subset_data(state, "z_average", grid_subset_index)
+        )
+        if average is None:
+            lower = state_index + 1 if lower is None else lower
+            upper = lower if upper is None else upper
+            source = "state index"
         else:
-            for s in state.z_average:
-                if s.grid_subset_index == grid_subset_index:
-                    z_average = s.values
-                    break
-            else:
-                z_average = []
-        if len(z_average):
-            warning_msg = (
-                f"Warning: z_min or z_max is EMPTY_FLOAT for state index {state_index}. "
-                f"Using z_average to determine z_min and z_max."
-            )
-            z_min = (
-                int(state.z_min) if state.z_min != EMPTY_FLOAT else int(np.floor(min(z_average)))
-            )
-            z_max = int(state.z_max) if state.z_max != EMPTY_FLOAT else int(np.ceil(max(z_average)))
-        else:
-            warning_msg = (
-                f"Warning: z_min or z_max is EMPTY_FLOAT for state index {state_index}. "
-                f"z_average is also empty. Using state_index + 1 as z_min and z_max."
-            )
-            z_min = int(state.z_min) if state.z_min != EMPTY_FLOAT else state_index + 1
-            z_max = int(state.z_max) if state.z_max != EMPTY_FLOAT else z_min
-
-        print(warning_msg)
-
-    else:
-        z_min = int(state.z_min)
-        z_max = int(state.z_max)
+            lower = np.floor(average.min()) if lower is None else lower
+            upper = np.ceil(average.max()) if upper is None else upper
+            source = "average charge"
+    z_min, z_max = int(lower), int(upper)
 
     # Initialize the state species dataclass
     species_data = SpeciesData(
         z_min=z_min,
         z_max=z_max,
-        electron_configuration=str(getattr(state, "electron_configuration", "")).strip()
-        if len(getattr(state, "electron_configuration", "")) > 0
-        else None,
+        electron_configuration=str(getattr(state, "electron_configuration", "")).strip() or None,
     )
 
     if len(elements) > 1:  # molecular ions and bundles
@@ -491,15 +513,9 @@ def get_ion_state(
         if z_min == z_max:
             species_data.species_type = SpeciesType.MOLECULE
             species_data.vibrational_mode = (
-                str(getattr(state, "vibrational_mode", "")).strip()
-                if len(getattr(state, "vibrational_mode", ""))
-                else None
+                str(getattr(state, "vibrational_mode", "")).strip() or None
             )
-            species_data.vibrational_level = (
-                getattr(state, "vibrational_level", EMPTY_FLOAT)
-                if getattr(state, "vibrational_level", EMPTY_FLOAT) != EMPTY_FLOAT
-                else None
-            )
+            species_data.vibrational_level = number(state, "vibrational_level", required=False)
         else:
             species_data.species_type = SpeciesType.MOLECULAR_BUNDLE
     else:  # ions and bundles
@@ -510,6 +526,15 @@ def get_ion_state(
             species_data.species_type = SpeciesType.ION
         else:
             species_data.species_type = SpeciesType.ION_BUNDLE
+
+    if source is not None:
+        if _report is None:
+            print(f"Warning: missing charge bounds for state {state_index}. Using {source}.")
+        else:
+            _report.warn_species(
+                f"Used {source} for missing charge bounds in {{}} ion state{{plural}}",
+                species_data,
+            )
 
     return species_data
 
@@ -533,23 +558,13 @@ def get_neutral_state(state: IDSStructure, elements: tuple[Element, ...]) -> Spe
     species_data = SpeciesData(
         z_min=0,
         z_max=0,
-        electron_configuration=str(getattr(state, "electron_configuration", "")).strip()
-        if len(getattr(state, "electron_configuration", "")) > 0
-        else None,
+        electron_configuration=str(getattr(state, "electron_configuration", "")).strip() or None,
     )
     if len(elements) > 1:  # molecules
         species_data.elements = elements
         species_data.species_type = SpeciesType.MOLECULE
-        species_data.vibrational_mode = (
-            str(getattr(state, "vibrational_mode", "")).strip()
-            if len(getattr(state, "vibrational_mode", ""))
-            else None
-        )
-        species_data.vibrational_level = (
-            getattr(state, "vibrational_level", EMPTY_FLOAT)
-            if getattr(state, "vibrational_level", EMPTY_FLOAT) != EMPTY_FLOAT
-            else None
-        )
+        species_data.vibrational_mode = str(getattr(state, "vibrational_mode", "")).strip() or None
+        species_data.vibrational_level = number(state, "vibrational_level", required=False)
     else:  # neutrals
         species_data.element = elements[0]
         species_data.species_type = SpeciesType.NEUTRAL
@@ -572,7 +587,8 @@ def get_ion(ion: IDSStructure, elements: tuple[Element, ...]) -> SpeciesData:
     `.SpeciesData`
         Instance of the `SpeciesData` dataclass representing the ion or molecule.
     """
-    z_ion = int(ion.z_ion) if ion.z_ion != EMPTY_FLOAT else elements[0].atomic_number
+    charge = number(ion, "z_ion", required=False)
+    z_ion = int(charge) if charge is not None else elements[0].atomic_number
     species_data = SpeciesData(
         z_min=z_ion,
         z_max=z_ion,
@@ -625,17 +641,15 @@ def get_elements(elements_aos: IDSStructArray) -> tuple[Element | Isotope, ...]:
     """
     elements = []
     for element in elements_aos:
-        mass_number = int(round(element.a))
-        zn = int(round(element.z_n))
+        mass_number = round(number(element, "a"))
+        zn = round(number(element, "z_n"))
         isotope = lookup_isotope(zn, number=mass_number)
         if round(isotope.element.atomic_weight) == mass_number:
             # Prefer element over isotope
             isotope = isotope.element
 
-        if getattr(element, "atoms_n", EMPTY_INT) == EMPTY_INT:
-            atoms_n = 1
-        else:
-            atoms_n = round(getattr(element, "atoms_n", EMPTY_INT), ndigits=None)
+        count = number(element, "atoms_n", required=False)
+        atoms_n = 1 if count is None else round(count)
 
         for _ in range(atoms_n):
             elements.append(isotope)

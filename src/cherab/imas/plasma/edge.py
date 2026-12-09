@@ -36,9 +36,11 @@ from cherab.tools.equilibrium.efit import FluxSurfaceNormal, PoloidalFieldVector
 from imas.ids_structure import IDSStructure
 
 from .._dbentry import _open_dbentry_for_reading
+from .._diagnostics import LoadReport
 from ..ggd.base_mesh import GGDGrid
 from ..ids.common import get_ids_time_slice
 from ..ids.common.ggd import load_grid
+from ..ids.common.read import number
 from ..ids.common.species import (
     ProfileData,
     VelocityData,
@@ -46,12 +48,13 @@ from ..ids.common.species import (
 )
 from ..ids.edge_profiles import load_edge_species
 from ..math import UnitVector2D
-from .equilibrium import load_equilibrium, load_magnetic_field
+from .equilibrium import _extend_equilibrium_magnetic_field, load_equilibrium, load_magnetic_field
 from .utility import (
     ZERO_VELOCITY,
     ProfileInterpolator,
     get_entry_reference,
     get_subset_name_index,
+    iter_species_profiles,
     warn_unsupported_species,
 )
 
@@ -69,6 +72,7 @@ def load_edge_plasma(
     split_ion_bundles: bool = True,
     atomic_data: AtomicData | None = None,
     parent: _NodeBase | None = None,
+    _report: LoadReport | None = None,
     **kwargs,
 ) -> Plasma:
     """Load edge profiles and create a `~cherab.core.plasma.node.Plasma` object.
@@ -103,6 +107,8 @@ def load_edge_plasma(
     b_field
         Alternative 2D interpolator of the magnetic field vector (Br, Bphi, Bz).
         Default is None. The magnetic field will be loaded from the ``equilibrium`` IDS.
+        If its components are incomplete, the field is derived from the equilibrium and
+        linearly extrapolated to cover the edge mesh.
     time_threshold
         Maximum allowed difference between the requested time and the nearest
         available time, by default `numpy.inf`.
@@ -128,6 +134,7 @@ def load_edge_plasma(
     RuntimeError
         If the ``grid_ggd`` or ``ggd`` AOS of the edge_profiles IDS is empty.
     """
+    report = _report if _report is not None else LoadReport("Edge")
     # -----------------------------------------
     # === Load edge profiles data from IMAS ===
     # -----------------------------------------
@@ -152,18 +159,6 @@ def load_edge_plasma(
         grid_ggd_local = grid_ggd or edge_profiles_ids.grid_ggd[0]
         grid, subsets, subset_id = load_grid(grid_ggd_local, with_subsets=True, entry=entry)
 
-    # Load magnetic field data. If not provided, try to load from the equilibrium IDS.
-    if b_field is None:
-        try:
-            b_field = load_magnetic_field(*args, time=time, occurrence=occurrence, **kwargs)
-        except RuntimeError:
-            try:
-                b_field = load_equilibrium(
-                    *args, time=time, occurrence=occurrence, **kwargs
-                ).b_field
-            except RuntimeError:
-                print("Warning! No magnetic field data available in the equilibrium IDS.")
-
     try:
         grid_subset_name, grid_subset_index = get_subset_name_index(subset_id, grid_subset_id)
         subset_indices, subset_mask = subsets[grid_subset_name]
@@ -171,10 +166,21 @@ def load_edge_plasma(
             # To reduce memory usage, create the sub-grid only if needed.
             grid = grid.subset(subset_indices, name=grid_subset_name, valid_data_mask=subset_mask)
     except ValueError:
-        print(
-            f"Warning! Grid subset with identifier '{grid_subset_id}' not found in {subset_id}.",
+        report.warn(
+            f"Grid subset {grid_subset_id!r} not found. Using profile subset index 5.",
         )
         grid_subset_index = 5  # Default to 'Cells' subset index 5
+
+    if b_field is None:
+        try:
+            b_field = load_magnetic_field(*args, time=time, occurrence=occurrence, **kwargs)
+        except RuntimeError:
+            try:
+                equilibrium = load_equilibrium(*args, time=time, occurrence=occurrence, **kwargs)
+            except RuntimeError:
+                report.warn("No magnetic field data available in the equilibrium IDS.")
+            else:
+                b_field = _extend_equilibrium_magnetic_field(equilibrium, grid.mesh_extent)
 
     # Load species composition
     composition = load_edge_species(
@@ -182,6 +188,7 @@ def load_edge_plasma(
         grid_subset_index=grid_subset_index,
         split_ion_bundles=split_ion_bundles,
         atomic_data=atomic_data,
+        _report=report,
     )
     profile_indices, source_size = _get_profile_indices(grid_ggd_local, grid_subset_index)
     if profile_indices is not None:
@@ -236,28 +243,10 @@ def load_edge_plasma(
     # -----------------------------------------------
 
     # === Ion/Neutral Species ===
-    for profile in composition.ion + composition.neutral:
-        if profile.species is None:
-            print(f"Warning! Skipping species with missing element or charge: {profile}")
-            continue
-        if profile.species.element is None:
-            print(f"Warning! Skipping species with missing element: {profile}")
-            continue
-        if profile.density_thermal is not None:
-            profile.density = profile.density_thermal
-        if profile.density is None:
-            print(f"Warning! Skipping {profile.species}: density profile is missing.")
-            continue
-        if profile.temperature is None:
-            print(f"Warning! Skipping {profile.species}: temperature profile is missing.")
-            continue
-
-        element = profile.species.element
-        charge = profile.species.z_min
-
+    for element, charge, profile in iter_species_profiles(composition, report):
         try:
-            species = plasma.composition.get(element, charge)
-            print(f"Warning! Skipping {species}: already defined")
+            plasma.composition.get(element, charge)
+            report.warn_species("Skipped {} species already defined in the plasma", profile.species)
             continue
         except ValueError:
             pass
@@ -275,14 +264,17 @@ def load_edge_plasma(
 
     # === Ion Bundles ===
     # Ion bundles are split into their constituent charge states at the composition level.
-    warn_unsupported_species(composition, "ion_bundle")
+    warn_unsupported_species(composition, "ion_bundle", report)
 
     # === Molecular Species ===
     # TODO: properly support molecular species.
     # For now, just issue a warning if any molecule or molecular_bundle species are present in the composition.
-    warn_unsupported_species(composition, "molecule")
-    warn_unsupported_species(composition, "molecular_bundle")
+    warn_unsupported_species(composition, "molecule", report)
+    warn_unsupported_species(composition, "molecular_bundle", report)
 
+    report.time = float(edge_profiles_ids.time[0])
+    if _report is None:
+        report.print_warnings()
     return plasma
 
 
@@ -302,19 +294,16 @@ def _get_profile_indices(
         return None, 0
 
     faces = grid_ggd.space[0].objects_per_dimension[2].object
-    valid_faces = {
-        index
-        for index, face in enumerate(faces)
-        if face.has_value and face.nodes.has_value and len(face.nodes) >= 3
-    }
+    valid_faces = {index for index, face in enumerate(faces, start=1) if len(face.nodes) >= 3}
     for subset in grid_ggd.grid_subset:
-        if subset.identifier.index.value != grid_subset_index:
+        if number(subset.identifier, "index", required=False) != grid_subset_index:
             continue
         source_size = len(subset.element)
         indices = [
             position
             for position, element in enumerate(subset.element)
-            if len(element.object) == 1 and element.object[0].index.value - 1 in valid_faces
+            if len(element.object) == 1
+            and number(element.object[0], "index", required=False) in valid_faces
         ]
         return np.asarray(indices, dtype=np.intp), source_size
 

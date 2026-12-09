@@ -26,6 +26,7 @@ from imas.ids_struct_array import IDSStructArray
 from imas.ids_structure import IDSStructure
 
 from ....ggd import UnstructGrid2DExtended
+from ..read import array
 
 __all__ = ["load_unstruct_grid_2d_extended", "load_unstruct_grid_3d"]
 
@@ -106,17 +107,16 @@ def load_unstruct_grid_2d_extended(
     # =========================================
     # Reading vertices (poloidal and toroidal)
     # =========================================
-    num_poloidal = len(space.objects_per_dimension[DIMENSION.VERTEX].object)
+    vertex_objects = space.objects_per_dimension[DIMENSION.VERTEX].object
+    poloidal_coordinates = [array(vertex, "geometry")[:2] for vertex in vertex_objects]
+    num_poloidal = len(poloidal_coordinates)
     num_vert = num_poloidal * num_toroidal
     vertices_rpz = np.empty((num_vert, 3), dtype=float)
 
     for i_phi, i_pol in np.ndindex(num_toroidal, num_poloidal):
         phi = 2.0 * np.pi * i_phi / num_toroidal
-        vertices_rpz[i_pol + i_phi * num_poloidal] = (
-            space.objects_per_dimension[DIMENSION.VERTEX].object[i_pol].geometry[0],
-            phi,
-            space.objects_per_dimension[DIMENSION.VERTEX].object[i_pol].geometry[1],
-        )
+        r, z = poloidal_coordinates[i_pol]
+        vertices_rpz[i_pol + i_phi * num_poloidal] = (r, phi, z)
     # Convert to cartesian coordinates
     vertices = np.empty((num_vert, 3), dtype=float)
     p = vertices_rpz[:, 1]
@@ -128,15 +128,16 @@ def load_unstruct_grid_2d_extended(
     # Reading cells indices
     # =========================================
     faces = cast(IDSStructArray, space.objects_per_dimension[DIMENSION.FACE].object)
-    num_faces = len(faces)
+    face_nodes = [array(face, "nodes") - 1 for face in faces]
+    num_faces = len(face_nodes)
     cells = np.zeros((num_faces * num_toroidal, 8), dtype=np.int32)
     i_cell = 0
     for i_phi, i_face in np.ndindex(num_toroidal, num_faces):
         i_phi_next = i_phi + 1 if i_phi + 1 < num_toroidal else 0
         cells[i_cell] = np.hstack(
             [
-                (faces[i_face].nodes - 1) + i_phi * num_poloidal,
-                (faces[i_face].nodes - 1) + i_phi_next * num_poloidal,
+                face_nodes[i_face] + i_phi * num_poloidal,
+                face_nodes[i_face] + i_phi_next * num_poloidal,
             ]
         )
         i_cell += 1

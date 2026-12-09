@@ -5,7 +5,31 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.8.1] - 2026-12-2
+## [0.9.0] - 2026-12-08
+
+### Changed
+
+- Print a Rich summary of the loaded regions, actual profile times, and any reason for falling back to core-only or edge-only loading in `load_plasma()`.
+  Group species warnings by region and reason, including counts and compact species labels for skipped profiles and temperatures filled from the average ion profile.
+  The same warning format applies to direct calls to `load_core_plasma()` and `load_edge_plasma()`.
+- Centralize numeric IDS reads in `cherab.imas.ids.common.read`.
+  Readers validate required values and report invalid fields with their IDS paths.
+  Array reads retain the stored NumPy dtype and reuse the loaded buffer.
+- **Breaking:** Raise `ValueError` when a required numeric equilibrium field is missing.
+
+### Fixed
+
+- Use stored total ion and neutral emissivity profiles when available, including all-zero profiles.
+- Prevent edge emission sampling errors when the equilibrium IDS lacks magnetic field components.
+  The plasma loaders now linearly extrapolate the EFIT magnetic field to cover the edge mesh.
+
+### Removed
+
+- **Breaking:** Replace `get_ids_numeric_field(node, name)` with `read.array(node, name, required=False)`.
+- Stop building Intel macOS (`x86_64`) wheels for PyPI.
+  The new IMAS-Python 2.3 minimum requires `imas-core`, whose macOS wheels on PyPI target Apple Silicon (`arm64`).
+
+## [0.8.1] - 2026-12-02
 
 ### Added
 
