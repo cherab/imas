@@ -26,6 +26,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - **Breaking:** Replace `get_ids_numeric_field(node, name)` with `read.array(node, name, required=False)`.
+- Stop building Intel macOS (`x86_64`) wheels for PyPI.
+  The new IMAS-Python 2.3 minimum requires `imas-core`, whose macOS wheels on PyPI target Apple Silicon (`arm64`).
 
 ## [0.8.1] - 2026-12-02
 
