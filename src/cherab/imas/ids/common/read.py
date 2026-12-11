@@ -1,7 +1,7 @@
-"""Validated scalar, array and identifier reads for IDS component loaders.
+"""Read numbers, arrays, identifiers and text from IDS component structures.
 
-Required fields raise ValueError with the indexed IDS path.
-Use required=False to receive None for a missing field.
+Required numeric fields raise ValueError with the indexed IDS path.
+Use required=False to receive None for a missing numeric field.
 Arrays default to one dimension and retain the dtype and storage of the loaded IDS field.
 
 Examples
@@ -19,7 +19,7 @@ from typing import Any, Literal, TypeVar, overload
 import numpy as np
 from numpy.typing import NDArray
 
-from imas.ids_primitive import IDSInt0D, IDSNumeric0D, IDSNumericArray, IDSPrimitive
+from imas.ids_primitive import IDSInt0D, IDSNumeric0D, IDSNumericArray, IDSPrimitive, IDSString0D
 from imas.ids_structure import IDSStructure
 
 __all__ = [
@@ -27,6 +27,7 @@ __all__ = [
     "identifier",
     "number",
     "path",
+    "text",
 ]
 
 _Identifier = TypeVar("_Identifier", bound=IntEnum)
@@ -54,6 +55,18 @@ def _field(
     if required:
         raise ValueError(f"{path(node, name)}: required value is missing.")
     return None
+
+
+def text(node: IDSStructure, name: str, *, default: str = "") -> str:
+    """Read an IDS string field, returning ``default`` if the field is empty or absent.
+
+    Returns
+    -------
+    str
+        The stored text or the default string.
+    """
+    value = getattr(node, name, None)
+    return str(value) if isinstance(value, IDSString0D) and value.has_value else default
 
 
 @overload
@@ -140,18 +153,32 @@ def array(
     return result
 
 
-def identifier(node: IDSStructure, enum: type[_Identifier]) -> _Identifier:
+def identifier(node: IDSStructure, enum: type[_Identifier], *, name: str = "index") -> _Identifier:
     """Read a supported identifier; unknown values never select a default type.
+
+    Parameters
+    ----------
+    node
+        IDS structure containing the integer field.
+    enum
+        Enumeration of supported identifiers.
+    name
+        Name of the integer field, defaulting to ``index``.
 
     Returns
     -------
     IntEnum
         Member of the supplied enumeration.
+
+    Raises
+    ------
+    NotImplementedError
+        If the DD value is not a member of the enumeration.
     """
-    index = number(node, "index")
+    index = number(node, name)
     try:
         return enum(int(index))
     except ValueError as exc:
         raise NotImplementedError(
-            f"{path(node, 'index')}: unsupported {enum.__name__} {index}."
+            f"{path(node, name)}: unsupported {enum.__name__} {index}."
         ) from exc

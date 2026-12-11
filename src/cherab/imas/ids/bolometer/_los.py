@@ -24,6 +24,7 @@ from raysect.core.math import Point3D
 from imas.ids_toplevel import IDSToplevel
 
 from ..common._geometry import cartesian_position
+from ..common.read import text
 
 
 def get_los(ids: IDSToplevel) -> dict[str, list[tuple[Point3D, Point3D]]]:
@@ -41,7 +42,7 @@ def get_los(ids: IDSToplevel) -> dict[str, list[tuple[Point3D, Point3D]]]:
     """
     los_dict: dict[str, list[tuple[Point3D, Point3D]]] = {}
     for camera in ids.camera:
-        name = str(camera.name)
+        name = text(camera, "name")
         los = []
         for ch in camera.channel:
             origin = cartesian_position(ch.line_of_sight.first_point)

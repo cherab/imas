@@ -22,7 +22,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 
-from numpy import float64
+from numpy import float64, stack
 from numpy.typing import NDArray
 from raysect.core.math import Point3D, Vector3D
 
@@ -30,7 +30,7 @@ from imas.ids_structure import IDSStructure
 from imas.ids_toplevel import IDSToplevel
 
 from ..common._geometry import cartesian_position, cartesian_vector, plane_coordinates
-from ..common.read import number
+from ..common.read import number, text
 from .utility import CameraType, GeometryType
 
 
@@ -197,8 +197,8 @@ def load_cameras(ids: IDSToplevel) -> list[BoloCamera]:
     bolo_data: list[BoloCamera] = []
 
     for camera in cameras:
-        name = str(camera.name)
-        description = str(camera.description)
+        name = text(camera, "name")
+        description = text(camera, "description")
         camera_type = CameraType.from_value(int(number(camera.type, "index", required=False) or 0))
 
         channels: list[BoloChannel] = []
@@ -273,7 +273,8 @@ def load_geometry(sensor: IDSStructure) -> Geometry:
             geometry.dx = number(sensor, "x2_width")
             geometry.dy = number(sensor, "x1_width")
         else:
-            geometry.coords = plane_coordinates(sensor.outline)[:, ::-1].T.copy()
+            x1, x2 = plane_coordinates(sensor.outline)
+            geometry.coords = stack((x2, x1))
 
     # Surface area
     geometry.surface = number(sensor, "surface", required=False) or 0.0

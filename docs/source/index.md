@@ -71,5 +71,6 @@ examples.md
 :maxdepth: 1
 
 api.md
+ids/spectrometer.md
 contributing.md
 ```
