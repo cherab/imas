@@ -17,12 +17,12 @@ class EvenAsphere(Primitive):
     the magnitude of the rim sag. Sag is oriented towards the base from the vertex.
     The curved surface stays between these planes, meeting the base at its rim.
 
-    For radial distance :math:`r`, vertex radius :math:`R_v`, and conic constant
+    For radial distance :math:`r`, vertex radius :math:`R_\mathrm{v}`, and conic constant
     :math:`K`, the signed sag is
 
     .. math::
 
-        s(r) = \frac{r^2/R_v}{1+\sqrt{1-(1+K)(r/R_v)^2}}
+        s(r) = \frac{r^2/R_\mathrm{v}}{1+\sqrt{1-(1+K)(r/R_\mathrm{v})^2}}
                + \sum_{i=2}^{\infty} A_{2i}\left(\frac{r}{1\,\mathrm{m}}\right)^{2i}.
 
     The conic square root must be real throughout the radial domain and strictly

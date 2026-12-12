@@ -5,7 +5,7 @@ from math import comb, fsum
 
 cimport cython
 from libc.float cimport DBL_EPSILON
-from libc.math cimport INFINITY, fabs, fma, fmax, fmin, hypot, isfinite, sqrt
+from libc.math cimport INFINITY, fabs, fma, fmax, fmin, hypot, isfinite, nextafter, sqrt
 
 from raysect.core cimport (
     AffineMatrix3D,
@@ -291,6 +291,8 @@ cdef class EvenAsphere(Primitive):
         if dz != 0:
             base = -self._origin.z / dz
             top = (self._profile.height - self._origin.z) / dz
+            # Round the clipping bound outwards so the vertex remains in the search interval.
+            top = nextafter(top, INFINITY if dz > 0 else -INFINITY)
             if lo <= base <= hi:
                 self._base = base
             lo = fmax(lo, fmin(base, top))
