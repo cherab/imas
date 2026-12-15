@@ -17,10 +17,13 @@
 # under the Licence.
 """Subpackage for creating observer objects from IMAS."""
 
-from . import bolometer
+from . import bolometer, spectrometer
 from .bolometer import load_bolometers
+from .spectrometer import load_spectrometer
 
 __all__ = [
     "bolometer",
+    "spectrometer",
     "load_bolometers",
+    "load_spectrometer",
 ]
