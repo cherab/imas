@@ -18,7 +18,8 @@ from raysect.core cimport (
     new_normal3d,
     new_point3d,
 )
-from raysect.core.math.cython cimport solve_quadratic, swap_double
+
+from ._quadratic cimport ordered_quadratic_roots
 
 cdef double _SURFACE_OFFSET = 1e-9
 
@@ -148,14 +149,8 @@ cdef class Ellipsoid(Primitive):
         oz = fma(projection, dz, oz)
         b = 2 * (ox * dx + oy * dy + oz * dz)
         c = ox * ox + oy * oy + oz * oz - 1
-        if c == 0:
-            # The factored equation includes the double root at the origin for a tangent ray.
-            near = 0
-            far = -b / a
-        elif not solve_quadratic(a, b, c, &near, &far):
+        if not ordered_quadratic_roots(a, b, c, &near, &far):
             return None
-        if near > far:
-            swap_double(&near, &far)
         near = (projection + near) / scale
         far = (projection + far) / scale
 
