@@ -2,8 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping
 from math import asin, degrees, isfinite
 from typing import Literal
 
@@ -15,36 +14,11 @@ from raysect.optical.observer import FibreOptic
 
 from cherab.tools.observers import FibreOpticGroup
 
-from ...ids.spectrometer import FibreBundle, SpectrometerChannel, SpectrometerData
+from ...ids.spectrometer import FibreBundle, SpectrometerData
+from ...ids.spectrometer import SpectrometerChannel as ChannelData
 from ._geometry import _build_optical_element
 from ._housing import _build_housing
 from ._material import _material_for_element
-
-
-@dataclass
-class SpectrometerChannelModel:
-    """One spectrometer channel in a Raysect scene."""
-
-    data: SpectrometerChannel
-    """Loaded IDS data for this channel, including its optical prescriptions."""
-    node: Node
-    """Scene-graph node for the channel and its components."""
-    fibre_optics: FibreOpticGroup
-    """CHERAB observer group containing one Raysect observer per core, in IDS order."""
-    optical_elements: list[Primitive]
-    """Raysect primitives for the channel's optical elements, in IDS order."""
-
-
-@dataclass
-class SpectrometerModel:
-    """Raysect scene subtree for a spectrometer."""
-
-    node: Node
-    """Root node of the spectrometer subtree."""
-    channels: list[SpectrometerChannelModel]
-    """Channel models in IDS order."""
-    housing: Primitive | None = None
-    """Absorbing enclosure when enabled."""
 
 
 def _build_fibre_group(
@@ -52,6 +26,8 @@ def _build_fibre_group(
     parent: Node,
     incident_refractive_index: float,
 ) -> FibreOpticGroup:
+    if not isfinite(incident_refractive_index) or incident_refractive_index <= 0:
+        raise ValueError("The incident refractive index must be finite and positive.")
     na = bundle.numerical_aperture
     if na is None:
         raise ValueError(f"{bundle.geometry.path}: fibre bundle numerical aperture is required.")
@@ -77,68 +53,103 @@ def _build_fibre_group(
     return group
 
 
-def _build_spectrometer(
-    data: SpectrometerData,
-    *,
-    parent: _NodeBase | None = None,
-    receiver: Literal["auto", "detector", "fibre_bundle"] = "auto",
-    incident_refractive_index: float = 1.0,
-    materials: Mapping[str, Material] | None = None,
-    housing: bool = True,
-) -> SpectrometerModel:
-    """Build the fibre observers and scene-graph nodes for a spectrometer.
+class SpectrometerChannel(Node):
+    """A channel with a fibre observer group and optical primitives in IDS order.
 
-    Parameters
-    ----------
-    data
-        Geometry and channel data returned by the spectrometer IDS loader.
-    parent
-        Optional Raysect parent. The IDS Cartesian coordinates are expressed in its frame.
-    receiver
-        Receiver selection applied to each channel. When both receivers are populated,
-        select the fibre bundle explicitly. Detector modelling is currently unsupported.
-    incident_refractive_index
-        Refractive index of the medium at the fibre entrances. Defaults to vacuum.
-    materials
-        Optional Raysect material overrides keyed by IDS element path or name.
-    housing
-        Build an absorbing enclosure with openings derived from the IDS.
-
-    Returns
-    -------
-    SpectrometerModel
-        Model with one CHERAB fibre group per channel and one Raysect observer per core.
-
-    Raises
-    ------
-    ValueError
-        If receiver selection fails or the incident index or numerical aperture is invalid.
-    NotImplementedError
-        If the selected receiver is a detector.
+    See `~cherab.imas.observer.load_spectrometer` for example usage.
     """
-    if not isfinite(incident_refractive_index) or incident_refractive_index <= 0:
-        raise ValueError("The incident refractive index must be finite and positive.")
 
-    # Attach the subtree only once every channel has been built successfully.
-    root = Node(name="spectrometer")
-    overrides = materials or {}
-    channels: list[SpectrometerChannelModel] = []
-    for channel in data.channels:
-        bundle = channel.select_receiver(receiver)
+    def __init__(
+        self,
+        data: ChannelData,
+        *,
+        parent: _NodeBase | None = None,
+        receiver: Literal["auto", "detector", "fibre_bundle"] = "auto",
+        incident_refractive_index: float = 1.0,
+        materials: Mapping[str, Material] | None = None,
+    ) -> None:
+        super().__init__(name=data.name)
+        bundle = data.select_receiver(receiver)
         if not isinstance(bundle, FibreBundle):
-            raise NotImplementedError(
-                f"channel[{channel.index}]: detector modelling is unsupported."
-            )
-        node = Node(parent=root, name=channel.name)
-        group = _build_fibre_group(bundle, node, incident_refractive_index)
-        optical_elements = []
-        for element in channel.optical_elements:
+            raise NotImplementedError(f"channel[{data.index}]: detector modelling is unsupported.")
+
+        self._fibre_optics = _build_fibre_group(bundle, self, incident_refractive_index)
+        self._optical_elements: list[Primitive] = []
+        overrides = materials or {}
+        for element in data.optical_elements:
             material = overrides.get(element.path, overrides.get(element.name))
             if material is None:
                 material = _material_for_element(element)
-            optical_elements.append(_build_optical_element(element, material=material, parent=node))
-        channels.append(SpectrometerChannelModel(channel, node, group, optical_elements))
+            self._optical_elements.append(
+                _build_optical_element(element, material=material, parent=self)
+            )
+        self.parent = parent
 
-    enclosure = _build_housing(channels, root) if housing else None
-    root.parent = parent
-    return SpectrometerModel(node=root, channels=channels, housing=enclosure)
+    @property
+    def fibre_optics(self) -> FibreOpticGroup:
+        """Observer group with one Raysect fibre observer per core, in IDS order."""
+        return self._fibre_optics
+
+    @property
+    def optical_elements(self) -> list[Primitive]:
+        """Optical primitives in IDS order."""
+        return self._optical_elements.copy()
+
+
+class Spectrometer(Node):
+    """A spectrometer scene built from the optical prescriptions in an IDS.
+
+    Iterate over the channels in IDS order or select a channel by index or name.
+    The input data is only used during construction.
+
+    See `~cherab.imas.observer.load_spectrometer` for example usage.
+    """
+
+    def __init__(
+        self,
+        data: SpectrometerData,
+        *,
+        parent: _NodeBase | None = None,
+        receiver: Literal["auto", "detector", "fibre_bundle"] = "auto",
+        incident_refractive_index: float = 1.0,
+        materials: Mapping[str, Material] | None = None,
+        housing: bool = True,
+    ) -> None:
+        super().__init__(name="spectrometer")
+        self._channels = [
+            SpectrometerChannel(
+                channel,
+                parent=self,
+                receiver=receiver,
+                incident_refractive_index=incident_refractive_index,
+                materials=materials,
+            )
+            for channel in data.channels
+        ]
+        # Fit the housing in the IDS frame before attaching the complete instrument.
+        self._housing = _build_housing(self, data) if housing else None
+        self.parent = parent
+
+    @property
+    def housing(self) -> Primitive | None:
+        """Absorbing enclosure shared by all channels, or None when disabled."""
+        return self._housing
+
+    @property
+    def channels(self) -> list[SpectrometerChannel]:
+        """Channel nodes in IDS order."""
+        return self._channels.copy()
+
+    def __len__(self) -> int:
+        return len(self._channels)
+
+    def __iter__(self) -> Iterator[SpectrometerChannel]:
+        return iter(self._channels)
+
+    def __getitem__(self, key: int | str) -> SpectrometerChannel:
+        if isinstance(key, str):
+            for channel in self:
+                if channel.name == key:
+                    return channel
+            raise ValueError(f"Spectrometer channel {key!r} was not found.")
+        return self._channels[key]

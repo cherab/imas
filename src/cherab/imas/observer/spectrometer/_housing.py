@@ -13,11 +13,17 @@ from raysect.core.math import AffineMatrix3D, Point3D, Vector3D, rotate_basis, t
 from raysect.optical.material import AbsorbingSurface
 from raysect.primitive import Box, Subtract
 
-from ...ids.spectrometer import FibreBundle, Geometry, OpticalElement, OpticalElementType
+from ...ids.spectrometer import (
+    FibreBundle,
+    Geometry,
+    OpticalElement,
+    OpticalElementType,
+    SpectrometerData,
+)
 from ._geometry import _FACE_CLEARANCE, _opening
 
 if TYPE_CHECKING:
-    from ._model import SpectrometerChannelModel
+    from ._model import Spectrometer
 
 _WALL_CLEARANCE = 1e-3
 _WALL_THICKNESS = 2e-3
@@ -67,10 +73,10 @@ def _exit_face(centre: Point3D, direction: Vector3D, bounds: BoundingBox3D) -> t
 
 
 def _fit_housing(
-    channels: list[SpectrometerChannelModel],
+    root: Spectrometer,
+    data: SpectrometerData,
     apertures: list[Geometry],
     exit_centres: list[Point3D],
-    root: Node,
 ) -> tuple[AffineMatrix3D, BoundingBox3D]:
     """Compare boxes in the Cartesian frame and the optical train's principal axes.
 
@@ -79,13 +85,13 @@ def _fit_housing(
     tuple[AffineMatrix3D, BoundingBox3D]
         Transform from the selected housing frame to the IDS frame, and the cavity bounds.
     """
-    bundles = [bundle for channel in channels if (bundle := channel.data.fibre_bundle) is not None]
+    bundles = [bundle for channel in data.channels if (bundle := channel.fibre_bundle) is not None]
     centres = asarray(
         [tuple(bundle.geometry.centre) for bundle in bundles]
         + [
             tuple(element.geometry.centre)
-            for channel in channels
-            for element in channel.data.optical_elements
+            for channel in data.channels
+            for element in channel.optical_elements
         ]
     )
     centre = centres.mean(axis=0)
@@ -94,7 +100,7 @@ def _fit_housing(
     origin = translate(*centre)
     principal_frame = origin * rotate_basis(Vector3D(*axes[:, 2]), Vector3D(*axes[:, 1]))
 
-    primitives = [element for channel in channels for element in channel.optical_elements]
+    primitives = [element for channel in root for element in channel.optical_elements]
     # Attach the section primitives while measuring their bounds, then discard them.
     aperture_node = Node(parent=root)
     for aperture in apertures:
@@ -155,7 +161,7 @@ def _exit_clearance(
     return Box(clearance.lower, clearance.upper, transform=transform)
 
 
-def _build_housing(channels: list[SpectrometerChannelModel], root: Node) -> Subtract:
+def _build_housing(root: Spectrometer, data: SpectrometerData) -> Subtract:
     """Enclose the optics and fibre cores with a port for each channel.
 
     The spectrometer root is detached so Raysect bounds are in the IDS Cartesian frame.
@@ -166,17 +172,17 @@ def _build_housing(channels: list[SpectrometerChannelModel], root: Node) -> Subt
         Housing attached to the spectrometer root.
     """
     # As in the bolometer housing, the first aperture faces the exterior.
-    apertures = [channel.data.apertures[0] for channel in channels if channel.data.apertures]
+    apertures = [channel.apertures[0] for channel in data.channels if channel.apertures]
     exits: list[tuple[Point3D, Vector3D, Primitive | None]] = []
     if not apertures:
-        for channel in channels:
-            bundle = channel.data.fibre_bundle
+        for channel, prescription in zip(root, data.channels, strict=True):
+            bundle = prescription.fibre_bundle
             if bundle is not None:
-                centre, direction = _nominal_exit(bundle, channel.data.optical_elements)
-                last = channel.optical_elements[-1] if channel.optical_elements else None
-                exits.append((centre, direction, last))
+                centre, direction = _nominal_exit(bundle, prescription.optical_elements)
+                elements = channel.optical_elements
+                exits.append((centre, direction, elements[-1] if elements else None))
 
-    to_parent, bounds = _fit_housing(channels, apertures, [centre for centre, _, _ in exits], root)
+    to_parent, bounds = _fit_housing(root, data, apertures, [centre for centre, _, _ in exits])
     to_housing = to_parent.inverse()
     wall = Vector3D(_WALL_THICKNESS, _WALL_THICKNESS, _WALL_THICKNESS)
     inner = Box(bounds.lower, bounds.upper)

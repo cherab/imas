@@ -11,9 +11,9 @@ from raysect.optical.material import Material
 
 from ..._dbentry import _open_dbentry_for_reading
 from ...ids.spectrometer import load_spectrometer_data
-from ._model import SpectrometerModel, _build_spectrometer
+from ._model import Spectrometer, SpectrometerChannel
 
-__all__ = ["load_spectrometer", "SpectrometerModel"]
+__all__ = ["load_spectrometer", "Spectrometer", "SpectrometerChannel"]
 
 
 @overload
@@ -35,7 +35,7 @@ def load_spectrometer(
     incident_refractive_index: float = 1.0,
     materials: Mapping[str, Material] | None = None,
     housing: bool = True,
-) -> SpectrometerModel: ...
+) -> Spectrometer: ...
 
 
 @overload
@@ -52,7 +52,7 @@ def load_spectrometer(
     incident_refractive_index: float = 1.0,
     materials: Mapping[str, Material] | None = None,
     housing: bool = True,
-) -> SpectrometerModel: ...
+) -> Spectrometer: ...
 
 
 def load_spectrometer(
@@ -65,7 +65,7 @@ def load_spectrometer(
     materials: Mapping[str, Material] | None = None,
     housing: bool = True,
     **kwargs: object,
-) -> SpectrometerModel:
+) -> Spectrometer:
     """Load optical components and fibre observers into a Raysect scene.
 
     The model uses the static optical geometry of the selected IDS occurrence.
@@ -98,13 +98,35 @@ def load_spectrometer(
 
     Returns
     -------
-    SpectrometerModel
-        Scene node, optional housing and the fibre observers and optical primitives of each channel.
+    Spectrometer
+        Spectrometer node with an optional housing. Index it by channel number or name
+        to access the channel's fibre observers and optical primitives.
 
+    Examples
+    --------
+    Load a spectrometer into a Raysect world.
+
+    >>> from raysect.core import Point3D
+    >>> from raysect.optical import World
+    >>> from cherab.imas.observer import load_spectrometer
+    >>> world = World()
+    >>> spectrometer = load_spectrometer(
+    ...     "imas:hdf5?path=/path/to/db/spectrometer/",
+    ...     receiver="fibre_bundle",
+    ...     parent=world,
+    ... )
+    >>> housing = spectrometer.housing
+
+    Select the first channel and find the centre of its first fibre in world coordinates.
+
+    >>> channel = spectrometer[0]
+    >>> fibre = channel.fibre_optics[0]
+    >>> centre = Point3D(0, 0, 0).transform(fibre.to_root())
+    >>> element_names = [element.name for element in channel.optical_elements]
     """
     with _open_dbentry_for_reading(*args, **kwargs) as entry:
         data = load_spectrometer_data(entry.get(ids_name, occurrence=occurrence))
-    return _build_spectrometer(
+    return Spectrometer(
         data,
         parent=parent,
         receiver=receiver,
