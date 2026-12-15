@@ -218,32 +218,31 @@ def _curvature_radius(node: IDSStructure, name: str) -> float:
 
 def _curvature(node: IDSStructure) -> Curvature:
     kind = identifier(node.curvature_type, CurvatureType)
-    if kind in (CurvatureType.ELLIPTICAL, CurvatureType.HYPERBOLIC, CurvatureType.PARABOLIC):
-        first = cartesian_position(node.focus_1)
-        second = None if kind == CurvatureType.PARABOLIC else cartesian_position(node.focus_2)
-        return Curvature(kind, None, None, focus_1=first, focus_2=second)
-    x1_radius = None
-    if kind in (
-        CurvatureType.CYLINDRICAL_X1,
-        CurvatureType.SPHERICAL,
-        CurvatureType.TOROIDAL,
-        CurvatureType.EVEN_ASPHERE,
-    ):
-        x1_radius = _curvature_radius(node, "x1_curvature")
-    if kind == CurvatureType.EVEN_ASPHERE:
-        return Curvature(
-            kind,
-            x1_radius,
-            None,
-            conic_constant=number(node, "x2_curvature"),
-            coefficients=array(node, "coefficients"),
-        )
-    x2_radius = (
-        _curvature_radius(node, "x2_curvature")
-        if kind in (CurvatureType.CYLINDRICAL_X2, CurvatureType.TOROIDAL)
-        else None
-    )
-    return Curvature(kind, x1_radius, x2_radius)
+    match kind:
+        case CurvatureType.ELLIPTICAL | CurvatureType.HYPERBOLIC | CurvatureType.PARABOLIC:
+            first = cartesian_position(node.focus_1)
+            second = None if kind == CurvatureType.PARABOLIC else cartesian_position(node.focus_2)
+            return Curvature(kind, None, None, focus_1=first, focus_2=second)
+        case CurvatureType.EVEN_ASPHERE:
+            return Curvature(
+                kind,
+                _curvature_radius(node, "x1_curvature"),
+                None,
+                conic_constant=number(node, "x2_curvature"),
+                coefficients=array(node, "coefficients"),
+            )
+        case CurvatureType.CYLINDRICAL_X1 | CurvatureType.SPHERICAL:
+            return Curvature(kind, _curvature_radius(node, "x1_curvature"), None)
+        case CurvatureType.CYLINDRICAL_X2:
+            return Curvature(kind, None, _curvature_radius(node, "x2_curvature"))
+        case CurvatureType.TOROIDAL:
+            return Curvature(
+                kind,
+                _curvature_radius(node, "x1_curvature"),
+                _curvature_radius(node, "x2_curvature"),
+            )
+        case _:
+            return Curvature(kind, None, None)
 
 
 def _materials(node: IDSStructure) -> MaterialProperties | None:
