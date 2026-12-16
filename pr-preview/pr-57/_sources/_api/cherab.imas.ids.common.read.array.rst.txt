@@ -1,6 +1,0 @@
-cherab.imas.ids.common.read.array
-=================================
-
-.. currentmodule:: cherab.imas.ids.common.read
-
-.. autofunction:: array
