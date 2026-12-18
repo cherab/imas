@@ -65,12 +65,24 @@ intro.md
 examples.md
 ```
 
+## Observer guides
+
+Choose a [spectrometer](observer/spectrometer.md) to measure a spectrum at a fibre entrance or a [bolometer](observer/bolometer.md) to measure power at a foil.
+
+```{toctree}
+:caption: Observer guides
+:hidden:
+:maxdepth: 1
+
+observer/spectrometer.md
+observer/bolometer.md
+```
+
 ```{toctree}
 :caption: Reference
 :hidden:
 :maxdepth: 1
 
 api.md
-ids/spectrometer.md
 contributing.md
 ```

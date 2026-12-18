@@ -112,3 +112,7 @@ html[data-docs-version-kind="pull-request"] .md-version {
     background-color: var(--md-warning-fg-color);
     color: var(--md-warning-bg-color);
 }
+
+.mermaid-diagram {
+    text-align: center;
+}

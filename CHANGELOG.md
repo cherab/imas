@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Build a Raysect scene from the `spectrometer_visible` IDS with `load_spectrometer()`, including fibre observers, optical elements and an optional absorbing housing.
+  Fibre observations require a DD that provides `fibre_bundle.numerical_aperture`.
+- Read optical geometry, material properties and fibre bundles independently with `cherab.imas.ids.optics`.
+- Add `Ellipsoid`, `Hyperboloid` and `EvenAsphere` to `cherab.imas.primitive`.
+- Add bolometer and spectrometer guides and a demo for tracing spectrometer rays in 3D or in the R–Z plane.
+
 ## [0.9.0] - 2026-12-08
 
 ### Changed
