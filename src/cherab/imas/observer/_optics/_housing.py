@@ -1,9 +1,10 @@
-"""Absorbing enclosure for an IDS spectrometer."""
+"""Absorbing enclosure for an optical instrument."""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from math import prod
-from typing import TYPE_CHECKING
+from typing import Protocol
 
 from numpy import asarray
 from numpy.linalg import eigh
@@ -13,20 +14,24 @@ from raysect.core.math import AffineMatrix3D, Point3D, Vector3D, rotate_basis, t
 from raysect.optical.material import AbsorbingSurface
 from raysect.primitive import Box, Subtract
 
-from ...ids.spectrometer import (
+from ...ids.optics import (
     FibreBundle,
     Geometry,
     OpticalElement,
     OpticalElementType,
-    SpectrometerData,
 )
 from ._geometry import _FACE_CLEARANCE, _opening
 
-if TYPE_CHECKING:
-    from ._model import Spectrometer
-
 _WALL_CLEARANCE = 1e-3
 _WALL_THICKNESS = 2e-3
+
+
+class _OpticalChannel(Protocol):
+    """Geometry used to fit the enclosure and locate its openings."""
+
+    fibre_bundle: FibreBundle | None
+    optical_elements: list[OpticalElement]
+    apertures: list[Geometry]
 
 
 def _nominal_exit(bundle: FibreBundle, elements: list[OpticalElement]) -> tuple[Point3D, Vector3D]:
@@ -73,8 +78,9 @@ def _exit_face(centre: Point3D, direction: Vector3D, bounds: BoundingBox3D) -> t
 
 
 def _fit_housing(
-    root: Spectrometer,
-    data: SpectrometerData,
+    root: Node,
+    channels: Sequence[_OpticalChannel],
+    primitives: list[Primitive],
     apertures: list[Geometry],
     exit_centres: list[Point3D],
 ) -> tuple[AffineMatrix3D, BoundingBox3D]:
@@ -85,12 +91,12 @@ def _fit_housing(
     tuple[AffineMatrix3D, BoundingBox3D]
         Transform from the selected housing frame to the IDS frame, and the cavity bounds.
     """
-    bundles = [bundle for channel in data.channels if (bundle := channel.fibre_bundle) is not None]
+    bundles = [bundle for channel in channels if (bundle := channel.fibre_bundle) is not None]
     centres = asarray(
         [tuple(bundle.geometry.centre) for bundle in bundles]
         + [
             tuple(element.geometry.centre)
-            for channel in data.channels
+            for channel in channels
             for element in channel.optical_elements
         ]
     )
@@ -100,7 +106,6 @@ def _fit_housing(
     origin = translate(*centre)
     principal_frame = origin * rotate_basis(Vector3D(*axes[:, 2]), Vector3D(*axes[:, 1]))
 
-    primitives = [element for channel in root for element in channel.optical_elements]
     # Attach the section primitives while measuring their bounds, then discard them.
     aperture_node = Node(parent=root)
     for aperture in apertures:
@@ -161,28 +166,35 @@ def _exit_clearance(
     return Box(clearance.lower, clearance.upper, transform=transform)
 
 
-def _build_housing(root: Spectrometer, data: SpectrometerData) -> Subtract:
+def _build_housing(
+    root: Node,
+    channels: Sequence[_OpticalChannel],
+    optics: Sequence[list[Primitive]],
+) -> Subtract:
     """Enclose the optics and fibre cores with a port for each channel.
 
-    The spectrometer root is detached so Raysect bounds are in the IDS Cartesian frame.
+    Supply a detached root and its primitives grouped in IDS channel order.
+    Raysect then reports bounds in the IDS Cartesian frame.
 
     Returns
     -------
     Subtract
-        Housing attached to the spectrometer root.
+        Housing attached to the instrument root.
     """
     # As in the bolometer housing, the first aperture faces the exterior.
-    apertures = [channel.apertures[0] for channel in data.channels if channel.apertures]
+    apertures = [channel.apertures[0] for channel in channels if channel.apertures]
     exits: list[tuple[Point3D, Vector3D, Primitive | None]] = []
     if not apertures:
-        for channel, prescription in zip(root, data.channels, strict=True):
+        for elements, prescription in zip(optics, channels, strict=True):
             bundle = prescription.fibre_bundle
             if bundle is not None:
                 centre, direction = _nominal_exit(bundle, prescription.optical_elements)
-                elements = channel.optical_elements
                 exits.append((centre, direction, elements[-1] if elements else None))
 
-    to_parent, bounds = _fit_housing(root, data, apertures, [centre for centre, _, _ in exits])
+    primitives = [element for elements in optics for element in elements]
+    to_parent, bounds = _fit_housing(
+        root, channels, primitives, apertures, [centre for centre, _, _ in exits]
+    )
     to_housing = to_parent.inverse()
     wall = Vector3D(_WALL_THICKNESS, _WALL_THICKNESS, _WALL_THICKNESS)
     inner = Box(bounds.lower, bounds.upper)
@@ -216,7 +228,7 @@ def _build_housing(root: Spectrometer, data: SpectrometerData) -> Subtract:
             lower[axis] = outer.lower[axis] - _FACE_CLEARANCE
         housing = Subtract(housing, Box(lower, upper))
 
-    housing.name = "spectrometer-housing"
+    housing.name = f"{root.name}-housing"
     housing.material = AbsorbingSurface()
     housing.transform = to_parent
     housing.parent = root

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
+from typing import cast
 from warnings import warn
 
 import numpy as np
@@ -11,48 +13,29 @@ from raysect.optical import ConstantSF, InterpolatedSF, SpectralFunction
 from raysect.optical.library import metal, schott
 from raysect.optical.material import AbsorbingSurface, Conductor, Dielectric, Material
 
-from ...ids.spectrometer import MaterialProperties, MaterialType, OpticalElement, OpticalElementType
+from cherab.core.atomic import lookup_element
 
-_METALS = {
-    "al": metal.Aluminium,
-    "aluminium": metal.Aluminium,
-    "aluminum": metal.Aluminium,
-    "ag": metal.Silver,
-    "silver": metal.Silver,
-    "au": metal.Gold,
-    "gold": metal.Gold,
-    "be": metal.Beryllium,
-    "beryllium": metal.Beryllium,
-    "co": metal.Cobolt,
-    "cobalt": metal.Cobolt,
-    "cu": metal.Copper,
-    "copper": metal.Copper,
-    "fe": metal.Iron,
-    "iron": metal.Iron,
-    "hg": metal.Mercury,
-    "mercury": metal.Mercury,
-    "li": metal.Lithium,
-    "lithium": metal.Lithium,
-    "mg": metal.Magnesium,
-    "magnesium": metal.Magnesium,
-    "mn": metal.Manganese,
-    "manganese": metal.Manganese,
-    "na": metal.Sodium,
-    "sodium": metal.Sodium,
-    "ni": metal.Nickel,
-    "nickel": metal.Nickel,
-    "pd": metal.Palladium,
-    "palladium": metal.Palladium,
-    "pt": metal.Platinum,
-    "platinum": metal.Platinum,
-    "si": metal.Silicon,
-    "silicon": metal.Silicon,
-    "ti": metal.Titanium,
-    "titanium": metal.Titanium,
-    "w": metal.Tungsten,
-    "tungsten": metal.Tungsten,
-}
+from ...ids.optics import MaterialProperties, MaterialType, OpticalElement, OpticalElementType
+
 _GLASS_NAMES = sorted(schott.list(), key=len, reverse=True)
+
+
+def _resolve_metal(token: str) -> Conductor | None:
+    name = token.casefold()
+    try:
+        element = lookup_element("aluminium" if name == "aluminum" else name)
+    except ValueError:
+        return None
+
+    class_name = element.name.capitalize()
+    if class_name == "Cobalt":
+        class_name = "Cobolt"  # Raysect's spelling
+
+    material = getattr(metal, class_name, None)
+    if isinstance(material, type) and issubclass(material, Conductor):
+        # Library metals supply their own index and extinction spectra.
+        return cast(Callable[[], Conductor], material)()
+    return None
 
 
 def _spectrum(wavelengths_nm: NDArray[np.float64], values: NDArray[np.float64]) -> SpectralFunction:
@@ -102,10 +85,12 @@ def _material_for_element(element: OpticalElement) -> Material:
             standalone = {data.name.strip().casefold(), data.description.strip().casefold()}
             for token in re.findall(r"\b[A-Za-z]+\b", label):
                 name = token.casefold()
-                if name in _METALS and (
-                    len(name) > 2 or token == name.capitalize() or name in standalone
-                ):
-                    return _METALS[name]()
+                # Require chemical symbol casing in prose to avoid matching words like "be".
+                if len(token) <= 2 and token != token.capitalize() and name not in standalone:
+                    continue
+                material = _resolve_metal(token)
+                if material is not None:
+                    return material
         else:
             for name in _GLASS_NAMES:
                 if re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", label, re.IGNORECASE):

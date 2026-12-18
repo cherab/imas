@@ -84,6 +84,9 @@ def load_bolometers(
 ) -> list[BolometerCamera]:
     """Load bolometer cameras from IMAS bolometer IDS.
 
+    The loader selects the time slice nearest 0 s from occurrence 0.
+    See the :ref:`bolometer-scene-graph` for the relationship between foils and slits.
+
     .. note::
         This function requires the Data dictionary v4.1.0 or later.
 
@@ -102,7 +105,7 @@ def load_bolometers(
     Returns
     -------
     `list[BolometerCamera]`
-        List of `~cherab.tools.observers.bolometry.BolometerCamera` objects.
+        Cameras in IDS order, skipping cameras without channels.
 
     Raises
     ------

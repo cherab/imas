@@ -3,60 +3,25 @@
 from __future__ import annotations
 
 from collections.abc import Iterator, Mapping
-from math import asin, degrees, isfinite
 from typing import Literal
 
 from raysect.core import Node, Primitive
-from raysect.core.math import rotate_basis, translate
 from raysect.core.scenegraph._nodebase import _NodeBase
 from raysect.optical.material import Material
-from raysect.optical.observer import FibreOptic
 
 from cherab.tools.observers import FibreOpticGroup
 
-from ...ids.spectrometer import FibreBundle, SpectrometerData
+from ...ids.optics import FibreBundle
 from ...ids.spectrometer import SpectrometerChannel as ChannelData
-from ._geometry import _build_optical_element
-from ._housing import _build_housing
-from ._material import _material_for_element
-
-
-def _build_fibre_group(
-    bundle: FibreBundle,
-    parent: Node,
-    incident_refractive_index: float,
-) -> FibreOpticGroup:
-    if not isfinite(incident_refractive_index) or incident_refractive_index <= 0:
-        raise ValueError("The incident refractive index must be finite and positive.")
-    na = bundle.numerical_aperture
-    if na is None:
-        raise ValueError(f"{bundle.geometry.path}: fibre bundle numerical aperture is required.")
-    if not 0 < na <= incident_refractive_index:
-        raise ValueError(
-            f"{bundle.geometry.path}: numerical aperture must be positive and at most "
-            f"the incident refractive index ({incident_refractive_index})."
-        )
-
-    acceptance_angle = degrees(asin(na / incident_refractive_index))
-    rotation = rotate_basis(bundle.geometry.basis_z, bundle.geometry.basis_y)
-    # CHERAB's runtime class is concrete despite its stub's ABCMeta declaration.
-    group = FibreOpticGroup(parent=parent, name="fibre-bundle")  # pyrefly: ignore[direct-abstract-base-instantiation]
-    group.observers = [
-        FibreOptic(
-            acceptance_angle=acceptance_angle,
-            radius=bundle.fibre_radius,
-            transform=translate(*position) * rotation,
-            name=f"fibre-{index}",
-        )
-        for index, position in enumerate(bundle.positions)
-    ]
-    return group
+from ...ids.spectrometer import SpectrometerData
+from .._optics import _build_fibre_group, _build_housing, _build_optical_elements
 
 
 class SpectrometerChannel(Node):
     """A channel with a fibre observer group and optical primitives in IDS order.
 
-    See `~cherab.imas.observer.load_spectrometer` for example usage.
+    See the :ref:`spectrometer-scene-graph` for the placement of fibres and optics
+    and `~cherab.imas.observer.load_spectrometer` for example usage.
     """
 
     def __init__(
@@ -74,15 +39,7 @@ class SpectrometerChannel(Node):
             raise NotImplementedError(f"channel[{data.index}]: detector modelling is unsupported.")
 
         self._fibre_optics = _build_fibre_group(bundle, self, incident_refractive_index)
-        self._optical_elements: list[Primitive] = []
-        overrides = materials or {}
-        for element in data.optical_elements:
-            material = overrides.get(element.path, overrides.get(element.name))
-            if material is None:
-                material = _material_for_element(element)
-            self._optical_elements.append(
-                _build_optical_element(element, material=material, parent=self)
-            )
+        self._optical_elements = _build_optical_elements(data.optical_elements, self, materials)
         self.parent = parent
 
     @property
@@ -102,7 +59,8 @@ class Spectrometer(Node):
     Iterate over the channels in IDS order or select a channel by index or name.
     The input data is only used during construction.
 
-    See `~cherab.imas.observer.load_spectrometer` for example usage.
+    See the :ref:`spectrometer-scene-graph` for the placement of channels and housing
+    and `~cherab.imas.observer.load_spectrometer` for example usage.
     """
 
     def __init__(
@@ -127,7 +85,11 @@ class Spectrometer(Node):
             for channel in data.channels
         ]
         # Fit the housing in the IDS frame before attaching the complete instrument.
-        self._housing = _build_housing(self, data) if housing else None
+        self._housing = (
+            _build_housing(self, data.channels, [channel.optical_elements for channel in self])
+            if housing
+            else None
+        )
         self.parent = parent
 
     @property

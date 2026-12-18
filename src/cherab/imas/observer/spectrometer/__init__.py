@@ -28,7 +28,6 @@ def load_spectrometer(
     shot: int | None = None,
     dd_version: str | None = None,
     xml_path: str | PathLike[str] | None = None,
-    ids_name: str = "spectrometer_visible",
     occurrence: int = 0,
     parent: _NodeBase | None = None,
     receiver: Literal["auto", "fibre_bundle", "detector"] = "auto",
@@ -45,7 +44,6 @@ def load_spectrometer(
     *,
     dd_version: str | None = None,
     xml_path: str | PathLike[str] | None = None,
-    ids_name: str = "spectrometer_visible",
     occurrence: int = 0,
     parent: _NodeBase | None = None,
     receiver: Literal["auto", "fibre_bundle", "detector"] = "auto",
@@ -57,7 +55,6 @@ def load_spectrometer(
 
 def load_spectrometer(
     *args: object,
-    ids_name: str = "spectrometer_visible",
     occurrence: int = 0,
     parent: _NodeBase | None = None,
     receiver: Literal["auto", "fibre_bundle", "detector"] = "auto",
@@ -68,14 +65,13 @@ def load_spectrometer(
 ) -> Spectrometer:
     """Load optical components and fibre observers into a Raysect scene.
 
-    The model uses the static optical geometry of the selected IDS occurrence.
+    The model uses the static optical geometry of the selected ``spectrometer_visible`` occurrence.
+    See the :ref:`spectrometer-scene-graph` for the hierarchy of the returned nodes.
 
     Parameters
     ----------
     *args
         IMAS URI, NetCDF path, or legacy query arguments for `~imas.db_entry.DBEntry`.
-    ids_name
-        Name of the IDS implementing the optical spectrometer channel schema.
     occurrence
         IDS occurrence to load.
     parent
@@ -125,7 +121,7 @@ def load_spectrometer(
     >>> element_names = [element.name for element in channel.optical_elements]
     """
     with _open_dbentry_for_reading(*args, **kwargs) as entry:
-        data = load_spectrometer_data(entry.get(ids_name, occurrence=occurrence))
+        data = load_spectrometer_data(entry.get("spectrometer_visible", occurrence=occurrence))
     return Spectrometer(
         data,
         parent=parent,

@@ -1,4 +1,4 @@
-"""Raysect primitives for optical elements in spectrometer IDSs."""
+"""Raysect primitives for optical elements in IMAS diagnostics."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from raysect.core.scenegraph._nodebase import _NodeBase
 from raysect.optical.material import Material
 from raysect.primitive import Box, Cylinder, Intersect, Mesh, Parabola, Sphere, Subtract
 
-from ...ids.spectrometer import (
+from ...ids.optics import (
     CurvatureType,
     Geometry,
     GeometryType,
@@ -298,7 +298,7 @@ def _build_optical_element(
     Parameters
     ----------
     element
-        Optical element returned by the spectrometer IDS loader.
+        Optical element returned by the optical element reader.
     material
         Raysect material assigned to the optical element.
     parent
